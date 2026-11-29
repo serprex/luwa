@@ -345,6 +345,7 @@ local function mkcgctx(f, L)
 		consts = { r = L.consts },
 		frees = { r = L.frees },
 		fn = { r = L.fn },
+		budget = { r = L.budget },
 	}
 end
 local function genOp(ctx, op, blk)
@@ -642,7 +643,22 @@ defMop('SetPc', function(mop, ctx)
 		f:load(ctx.pc.r)
 		f:ltu()
 		f:iff(function()
-			-- a jump back: go to the JIT'd code once there is some, it can start at any op
+			-- a jump back: take the bytes jumped over from the budget, about how many ops the loop ran.
+			-- At 0 save pc & go back to the host
+			f:load(ctx.budget.r)
+			f:load(r.r)
+			f:add()
+			f:load(ctx.pc.r)
+			f:sub()
+			f:tee(ctx.budget.r)
+			f:i32(0)
+			f:les()
+			f:iff(function()
+				setf(f, 'pc', function() f:load(r.r) end)
+				f:i32(0)
+				f:ret()
+			end)
+			-- go to the JIT'd code once there is some, it can start at any op
 			f:load(ctx.fn.r)
 			f:call(hotcode)
 			f:refisnull()
@@ -1551,9 +1567,12 @@ local eval = func(i32, function(f)
 	local consts, frees = f:locals(R.vals, 2)
 	local farr = f:locals(R.i32s)
 	local fn = f:locals(R.functy)
+	-- Counted down by jumps back & frame switches, see SetPc. At 0 go back to the host, so it can do other work
+	local budget = f:locals(i32)
 
 	local L = {
 		base = base, locbase = locbase, bc = bc, pc = pc, consts = consts, frees = frees, fn = fn,
+		budget = budget,
 	}
 	local ctx = mkcgctx(f, L)
 
@@ -1588,13 +1607,12 @@ local eval = func(i32, function(f)
 		end
 	end
 
-	-- Run up to this many ops before going back to the host, so it can do other work
-	local budget = f:locals(i32)
 	local code = f:locals(R.jitfty)
 	local jr = f:locals(i32)
 	-- 1 when JIT code gave back 3: run the top frame here until it switches frames or jumps back
 	local nojit = f:locals(i32)
-	f:i32(0x10000)
+	-- in bytes of bytecode
+	f:i32(0x40000)
 	f:store(budget)
 	f:i32(0)
 	f:storeg(frame.jitdepth)
@@ -1604,6 +1622,17 @@ local eval = func(i32, function(f)
 		-- ops that switch frames come back here. Other ops leave the frame alone,
 		-- so its fields stay in locals & pc is only saved in the frame when leaving
 		ctx.reload = reload
+		-- a frame switch costs about as much as a few ops. pc is in the frame already
+		f:load(budget)
+		f:i32(8)
+		f:sub()
+		f:tee(budget)
+		f:i32(0)
+		f:les()
+		f:iff(function()
+			f:i32(0)
+			f:ret()
+		end)
 		frame.ftop(f, farr, at)
 		frame.frd(f, farr, at, 'base')
 		f:tee(base)
@@ -1664,13 +1693,7 @@ local eval = func(i32, function(f)
 				f:ret()
 			end)
 			-- it switched frames
-			f:load(budget)
-			f:i32(1)
-			f:sub()
-			f:tee(budget)
-			f:brif(reload)
-			f:i32(0)
-			f:ret()
+			f:br(reload)
 		end)
 		f:i32(0)
 		f:store(nojit)
@@ -1685,16 +1708,11 @@ local eval = func(i32, function(f)
 				addk(f, 1)
 				f:store(pc)
 			end, table.unpack(switchparams))
-
-			f:load(budget)
-			f:i32(1)
-			f:sub()
-			f:tee(budget)
-			f:brif(loop)
+			f:br(loop)
 		end)
 	end)
-	setf(f, 'pc', function() f:load(pc) end)
-	f:i32(0)
+	-- eval only leaves by return
+	f:unreachable()
 end)
 
 -- The JIT's pieces of code. Each op's microcode built like eval's,
