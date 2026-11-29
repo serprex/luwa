@@ -503,6 +503,29 @@ mkMop('NewTbl', {
 	out = 'tbl',
 })
 
+-- JIT only, for the typed ops in tops: pop & push a number kept as an i64 or f64 instead of an object,
+-- read & write a local kept that way, & a const known to be one
+local function numty(t)
+	assert(t == 'i64' or t == 'f64', 'not i64 or f64')
+	return t
+end
+mkMop('PopN', function(args)
+	return { stmt = true, arg = {'atom'}, out = numty(args[1]) }
+end)
+mkMop('PushN', function(args)
+	return { stmt = true, arg = { numty(out(args[1])) } }
+end)
+mkMop('LoadLocalN', function(args)
+	return { stmt = true, arg = {'i32', 'atom'}, out = numty(args[2]) }
+end)
+mkMop('StoreLocalN', function(args)
+	return { stmt = true, arg = {'i32', numty(out(args[2]))} }
+end)
+-- const whose index is the 4 byte arg this many bytes past the opcode
+local ConstN = mkMop('ConstN', function(args)
+	return { arg = {'atom', 'atom'}, out = numty(args[2]) }
+end)
+
 -- Type of an If or Typeck: its branches' common result type.
 -- If any branch has no result, there's no result & branch results are dropped
 local function branchtype(blocks, hasDefault)
@@ -673,20 +696,39 @@ local function walk(blk, fn, seen)
 	tree(blk.result)
 end
 
--- Define op's microcode: fn(b) adds its statements to block b
-local function op(code, fn)
-	assert(code, 'op: unknown bytecode op')
+local function mkblock(fn)
 	local blk = newblock(nil)
 	local ok, err = pcall(fn, blk)
 	if ok then
 		err = checkblock(blk)
 	end
+	return blk, err
+end
+-- Define op's microcode: fn(b) adds its statements to block b
+local function op(code, fn)
+	assert(code, 'op: unknown bytecode op')
+	local blk, err = mkblock(fn)
 	if err then
 		broken[code] = tostring(err)
 	else
 		ops[code] = blk
 	end
 end
+-- Typed versions of ops, for the JIT when it knows the types of what an op reads (see jit.lua).
+-- tops[code] is a list of { pat, blk }. pat lists the types of the values the op pops, top first,
+-- with pat.l the type of the local in arg 0 & pat.c of the const in arg 0.
+-- A type is 'i64' (an int), 'f64' (a float) or '*' (anything). These versions have no type checks
+local tops = {}
+local function top(code, pat, fn)
+	local blk, err = mkblock(fn)
+	assert(not err, err)
+	local list = tops[code] or {}
+	tops[code] = list
+	list[#list+1] = { pat = pat, blk = blk }
+end
+local I, F = 'i64', 'f64'
+-- int & float pairs, as x's type & y's type
+local numpairs = { {I, I}, {F, F}, {I, F}, {F, I} }
 
 -- Box an i64 or f64 into a number object
 local function NumObj(b, x)
@@ -724,6 +766,12 @@ op(bc.StoreLocalBox, function(b)
 end)
 op(bc.LoadConst, function(b) b:Push(LoadConst(Arg(0))) end)
 op(bc.Pop, function(b) b:Pop() end)
+for _, t in ipairs{ I, F } do
+	top(bc.LoadLocal, { l = t }, function(b) b:PushN(b:LoadLocalN(Arg(0), t)) end)
+	top(bc.StoreLocal, { t }, function(b) b:StoreLocalN(Arg(0), b:PopN(t)) end)
+	top(bc.LoadConst, { c = t }, function(b) b:PushN(ConstN(0, t)) end)
+	top(bc.Pop, { t }, function(b) b:PopN(t) end)
+end
 op(bc.Syscall, function(b) b:Syscall() end)
 op(bc.Jmp, function(b) b:SetPc(Arg(0)) end)
 op(bc.Jif, function(b)
@@ -801,6 +849,9 @@ op(bc.Neg, function(b)
 		MetaOr(b, b:MetaGet(a, Str('__unm')), 'norm', 'arith', a, a)
 	end)
 end)
+for _, t in ipairs{ I, F } do
+	top(bc.Neg, { t }, function(b) b:PushN(Negate(b:PopN(t))) end)
+end
 
 op(bc.TblNew, function(b) b:Push(b:NewTbl()) end)
 -- Table stays on the stack, constructors keep adding to it
@@ -865,6 +916,16 @@ end
 eqop(bc.CmpEq, PushBool)
 eqop(bc.JifEq, JumpIf)
 eqop(bc.JifNotEq, JumpIfNot)
+-- an int & a float aren't compared here: as floats, big ints would compare equal to floats near them
+for _, v in ipairs{ {bc.CmpEq, PushBool}, {bc.JifEq, JumpIf}, {bc.JifNotEq, JumpIfNot} } do
+	for _, t in ipairs{ I, F } do
+		top(v[1], { t, t }, function(b)
+			local y = b:PopN(t)
+			local x = b:PopN(t)
+			v[2](b, Eq(x, y))
+		end)
+	end
+end
 
 local function cmpop(code, cmp, metamethod, swap, res)
 	op(code, function(b)
@@ -894,6 +955,18 @@ local function cmpop(code, cmp, metamethod, swap, res)
 			end
 		end)
 	end)
+	for _, c in ipairs(numpairs) do
+		local tx, ty = c[1], c[2]
+		top(code, { ty, tx }, function(b)
+			local y = b:PopN(ty)
+			local x = b:PopN(tx)
+			if tx ~= ty then
+				x = tx == I and Int64Flt(x) or x
+				y = ty == I and Int64Flt(y) or y
+			end
+			res(b, cmp(x, y))
+		end)
+	end
 end
 for _, v in ipairs{ {'', PushBool}, {'Jif', JumpIf}, {'JifNot', JumpIfNot} } do
 	local pre, res = v[1], v[2]
@@ -924,6 +997,18 @@ local function binmathop(code, floatlogic, intlogic, metamethod)
 			MetaOr(b, b:BinMeta(x, y, Str(metamethod)), 'norm', 'arith', x, y)
 		end)
 	end)
+	for _, c in ipairs(numpairs) do
+		local tx, ty = c[1], c[2]
+		top(code, { ty, tx }, function(b)
+			local y = b:PopN(ty)
+			local x = b:PopN(tx)
+			if tx == I and ty == I then
+				b:PushN(intlogic(x, y))
+			else
+				b:PushN(floatlogic(tx == I and Int64Flt(x) or x, ty == I and Int64Flt(y) or y))
+			end
+		end)
+	end
 end
 local function binmathop_mono(code, mop, metamethod)
 	return binmathop(code, mop, mop, metamethod)
@@ -967,6 +1052,14 @@ local function binbitop(code, mop, metamethod)
 			MetaOr(b, b:BinMeta(x, y, Str(metamethod)), 'norm', 'bitwise', x, y)
 		end)
 	end)
+	for _, c in ipairs(numpairs) do
+		local tx, ty = c[1], c[2]
+		top(code, { ty, tx }, function(b)
+			local y = b:PopN(ty)
+			local x = b:PopN(tx)
+			b:PushN(mop(tx == F and Flt64Int(x) or x, ty == F and Flt64Int(y) or y))
+		end)
+	end
 end
 binbitop(bc.BAnd, BAnd, '__band')
 binbitop(bc.BOr, BOr, '__bor')
@@ -986,6 +1079,12 @@ op(bc.BNot, function(b)
 		MetaOr(b, b:MetaGet(a, Str('__bnot')), 'norm', 'bitwise', a, a)
 	end)
 end)
+for _, t in ipairs{ I, F } do
+	top(bc.BNot, { t }, function(b)
+		local a = b:PopN(t)
+		b:PushN(BXor(t == F and Flt64Int(a) or a, Int64(-1)))
+	end)
+end
 
 op(bc.Concat, function(b)
 	local y = b:Pop()
@@ -1012,17 +1111,24 @@ op(bc.Concat, function(b)
 end)
 
 -- Stack has init, limit & step. Arg 0 is the first of 3 locals for the loop's state, arg 1 the pc after the loop
-op(bc.ForPrep, function(b)
+-- ty is the type of the 3 locals when known: 'i64' or 'f64'
+local function forprep(b, ty)
 	local step = b:Pop()
 	local limit = b:Pop()
 	local init = b:Pop()
-	local st = b:ForPrep(Arg(0), init, limit, step)
+	local st = b:ForPrep(Arg(0), init, limit, step, ty)
 	b:If(st, function(b)
 		b:If(Eq(st, Int(1)),
 			function(b) b:SetPc(Arg(1)) end,
 			function(b) b:ForCoerce(init, limit, step) end)
 	end)
-end)
+end
+op(bc.ForPrep, function(b) forprep(b) end)
+-- int init & step make an int loop, a float in either a float loop. The limit doesn't matter
+top(bc.ForPrep, { I, '*', I }, function(b) forprep(b, I) end)
+for _, c in ipairs{ {F, F}, {F, I}, {I, F} } do
+	top(bc.ForPrep, { c[1], '*', c[2] }, function(b) forprep(b, F) end)
+end
 -- Next step of the loop: locals n, n+1 & n+2 are the counter, the last value & step for ints,
 -- or counter, limit & step for floats. Goes to the pc in arg 1 while the loop runs
 op(bc.ForLoop, function(b)
@@ -1047,6 +1153,25 @@ op(bc.ForLoop, function(b)
 		end},
 	})
 end)
+top(bc.ForLoop, { l = I }, function(b)
+	local i = b:LoadLocalN(Arg(0), I)
+	local lim = b:LoadLocalN(Add(Arg(0), Int(1)), I)
+	local step = b:LoadLocalN(Add(Arg(0), Int(2)), I)
+	b:IfNot(Eq(i, lim), function(b)
+		b:StoreLocalN(Arg(0), Add(i, step))
+		b:SetPc(Arg(1))
+	end)
+end)
+top(bc.ForLoop, { l = F }, function(b)
+	local i = b:LoadLocalN(Arg(0), F)
+	local l = b:LoadLocalN(Add(Arg(0), Int(1)), F)
+	local s = b:LoadLocalN(Add(Arg(0), Int(2)), F)
+	local n = Add(i, s)
+	b:If(Select(Lt(Flt64(0), s), Le(n, l), Le(l, n)), function(b)
+		b:StoreLocalN(Arg(0), n)
+		b:SetPc(Arg(1))
+	end)
+end)
 
 op(bc.Idx, function(b)
 	local k = b:Pop()
@@ -1065,6 +1190,7 @@ end)
 return {
 	mops = mops,
 	ops = ops,
+	tops = tops,
 	broken = broken,
 	walk = walk,
 }
