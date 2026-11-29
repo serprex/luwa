@@ -37,6 +37,10 @@ local lxobj = M.global(V, true)
 local lxrmap = M.global(R.tbl, true)
 local lxfrmap = M.global(R.tbl, true)
 local lxconsts = M.global(R.stack, true)
+-- Every runtime string (GS) & short strings (up to 40 bytes) seen as constants, string -> itself.
+-- Constants with the same bytes are then the same object, so table lookups can match keys with ref.eq.
+-- Made by env's genesis, unset in comp.wasm. Never shrinks
+local gintern = M.global(R.tbl, true)
 -- token offset (from 1, like Lua's string index) -> line. lxline is the line at source index lxlnpos.
 -- lxskip counts the 4 index bytes after a valued token, which aren't token starts
 local lxlines = M.global(R.tbl, true)
@@ -321,11 +325,46 @@ local pushtok = func(i32, i32, i32, i32, function(f, h, ch, pos)
 		f:call(pushstr)
 	end)
 end)
+-- Swap a new string in lxobj for the interned one with the same bytes, or intern it
+local lxintern = func(function(f)
+	local s = f:locals(R.str)
+	local v = f:locals(V)
+	f:loadg(lxobj)
+	f:refcast(R.str)
+	f:tee(s)
+	f:structget(alloc.str, 'bytes')
+	f:arraylen()
+	f:i32(40)
+	f:gtu()
+	-- comp.wasm lexes with no table set up
+	f:loadg(gintern)
+	f:refisnull()
+	f:bor()
+	f:iff(function()
+		f:ret()
+	end)
+	f:loadg(gintern)
+	f:load(s)
+	f:call(tblget)
+	f:tee(v)
+	f:refisnull()
+	f:iff(function()
+		f:loadg(gintern)
+		f:load(s)
+		f:load(s)
+		f:call(tblset)
+	end, function()
+		f:load(v)
+		f:storeg(lxobj)
+	end)
+end)
+
 -- Constants are made into lxobj, then lxaddval adds it
 local unbufstr = func(i32, i32, function(f, h)
 	f:loadg(lxtmp)
 	f:call(bbstr)
 	f:storeg(lxobj)
+	f:call(lxintern)
 	f:i32(0)
 end)
 local newi64 = func(i64, i32, function(f, x)
@@ -354,6 +393,7 @@ local lxsubstr = func(i32, i32, i32, function(f, start, len)
 	f:load(narr)
 	f:call(alloc.strfrombytes)
 	f:storeg(lxobj)
+	f:call(lxintern)
 	f:i32(0)
 end)
 
@@ -457,6 +497,7 @@ local lxlongstr = func(i32, i32, i32, function(f, start, len)
 	f:load(narr)
 	f:call(alloc.strfrombytes)
 	f:storeg(lxobj)
+	f:call(lxintern)
 	f:i32(0)
 end)
 
@@ -2794,4 +2835,5 @@ return {
 	err = lxerr,
 	errs = lxerrs,
 	erre = lxerre,
+	intern = gintern,
 }
