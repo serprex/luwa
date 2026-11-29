@@ -53,6 +53,21 @@ local genesis = func(function(f)
 	f:i32(alloc.corostate.live)
 	f:structset(coro, 'state')
 	f:call(rt.initstatics)
+	-- the runtime's strings start the intern table, see _lex's gintern
+	local gintern = require('_lex').intern
+	f:call(newtbl)
+	f:storeg(gintern)
+	local names = {}
+	for s in pairs(GS) do
+		names[#names+1] = s
+	end
+	table.sort(names)
+	for _, s in ipairs(names) do
+		f:loadg(gintern)
+		f:loadg(GS[s])
+		f:loadg(GS[s])
+		f:call(tblset)
+	end
 	f:call(require('stdstr').initclasses)
 end)
 
