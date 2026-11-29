@@ -347,8 +347,8 @@ local function mkcgctx(f, L)
 		fn = { r = L.fn },
 	}
 end
-local function genOp(ctx, op)
-	local blk = assert(microbc.ops[op], 'genOp: no microcode for op')
+local function genOp(ctx, op, blk)
+	blk = blk or assert(microbc.ops[op], 'genOp: no microcode for op')
 	local uses, inline = {}, {}
 	countblock(uses, blk)
 	findinline(uses, inline, blk)
@@ -590,6 +590,27 @@ defEmit('Peek', function(f, mop, ctx)
 	f:i32(1)
 	f:call(nthtmp)
 end)
+-- JIT only, the typed ops' mops (microbc's tops). rep is how jit.lua numbers the types: 1 i64, 2 f64
+local reps = { i64 = 1, f64 = 2 }
+defEmit('PopN', function(f, mop, ctx)
+	local js = assert(ctx.js, 'PopN outside the JIT')
+	f:gap{ kind = 'pop', sp = js.sp, rep = reps[mop[1]] }
+	f:push(microTypeToWasmType(mop[1]))
+	js.sp = js.sp - 1
+	js.low = math.min(js.low, js.sp)
+end)
+defEmit('PushN', function(f, mop, ctx)
+	local js = assert(ctx.js, 'PushN outside the JIT')
+	f:gap{ kind = 'push', sp = js.sp, rep = reps[mop[1].out] }
+	f:pop()
+	js.sp = js.sp + 1
+	js.top = math.max(js.top, js.sp)
+end)
+defEmit('ConstN', function(f, mop, ctx)
+	assert(ctx.js, 'ConstN outside the JIT')
+	f:gap{ kind = 'const', mop[1], rep = reps[mop[2]] }
+	f:push(microTypeToWasmType(mop[2]))
+end)
 -- Where a SetPc goes, for the JIT: { 'arg', k } is the 4 byte arg k bytes past the opcode,
 -- { 'pc', k } is k bytes past the opcode
 local function jittarget(node)
@@ -735,6 +756,23 @@ local function defStackSlot(lname, sname, basereg)
 	end)
 end
 defStackSlot('LoadLocal', 'StoreLocal', 'locbase')
+defMop('LoadLocalN', function(mop, ctx)
+	assert(ctx.jit, 'LoadLocalN outside the JIT')
+	local off, k = jitslot(mop[1])
+	cg(ctx, function(f)
+		f:gap{ kind = 'lget', off, k, inner = 1, rep = reps[mop[2]] }
+		f:push(microTypeToWasmType(mop[2]))
+	end)
+end)
+defMop('StoreLocalN', function(mop, ctx)
+	assert(ctx.jit, 'StoreLocalN outside the JIT')
+	local off, k = jitslot(mop[1])
+	resolve(ctx, mop[2])
+	cg(ctx, function(f)
+		f:gap{ kind = 'lset', off, k, inner = 1, rep = reps[mop[2].out] }
+		f:pop()
+	end)
+end)
 defStackSlot('LoadParam', 'StoreParam', 'base')
 -- Not nil & not false
 defEmit('Truthy', {'obj'}, function(f, mop, ctx, v)
@@ -1036,7 +1074,7 @@ defMop('ForPrep', function(mop, ctx)
 		if ctx.jit then
 			-- forprep wrote the 3 locals on the Lua stack, read them into the wasm locals
 			local off = jitslot(mop[1])
-			f:gap{ kind = 'lload', off, 3 }
+			f:gap{ kind = 'lload', off, 3, rep = reps[mop[5]] }
 		end
 	end)
 end)
@@ -1690,10 +1728,16 @@ local function jitpieces(jm)
 	local ccode = f:locals(R.jitfty)
 	-- The JIT keeps the top of the Lua stack in these locals between ops, see jit.lua
 	local NSLOT = 16
+	-- & when known to be ints or floats, in these, NSLOT i64s then NSLOT f64s
 	local slots = table.pack(f:locals(V, NSLOT))
-	for i = 2, NSLOT do
+	table.move(table.pack(f:locals(i64, NSLOT)), 1, NSLOT, NSLOT + 1, slots)
+	table.move(table.pack(f:locals(f64, NSLOT)), 1, NSLOT, 2 * NSLOT + 1, slots)
+	for i = 2, 3 * NSLOT do
 		assert(slots[i] == slots[1] + i - 1)
 	end
+	-- for boxing & unboxing numbers
+	local t64 = f:locals(i64)
+	local tv = f:locals(V)
 	local oplist = {}
 	for op in pairs(microbc.ops) do
 		oplist[#oplist+1] = op
@@ -1702,6 +1746,17 @@ local function jitpieces(jm)
 	local gens = {}
 	for _, op in ipairs(oplist) do
 		gens[op] = genOp(ctx, op)
+	end
+	-- the typed ops: tgens[op][i] for microbc.tops[op][i]
+	local tgens = {}
+	for _, op in ipairs(oplist) do
+		local list = microbc.tops[op]
+		if list then
+			tgens[op] = {}
+			for i, v in ipairs(list) do
+				tgens[op][i] = genOp(ctx, op, v.blk)
+			end
+		end
 	end
 	for _, wty in ipairs(ctx.regtys) do
 		local regdef = ctx.regdef[wty]
@@ -1759,6 +1814,40 @@ local function jitpieces(jm)
 			end
 		end)
 		oplen[op] = len
+		-- typed versions: the pattern packed 2 bits a type (1 int, 2 float, 3 anything),
+		-- the pops' types first (top first), then the local's at bit 6 & the const's at bit 8.
+		-- They have to use the stack like the op does, so they fit in its place
+		local tys = { i64 = 1, f64 = 2, ['*'] = 3 }
+		if tgens[op] then
+			p.vars = {}
+			p.kpops = 0
+			for i, v in ipairs(microbc.tops[op]) do
+				local vp = piece(function() tgens[op][i]({}) end)
+				vp.need, vp.top = -js.low, js.top
+				vp.fall = not js.dead and js.sp or nil
+				vp.slots = true
+				assert(vp.need == p.need and vp.top == p.top and vp.fall == p.fall, 'typed op uses the stack unlike its op')
+				-- all 5 anything to start with
+				local pat = 0x3ff
+				local function setpat(j, t)
+					pat = pat & ~(3 << 2 * j) | assert(tys[t]) << 2 * j
+				end
+				for j, t in ipairs(v.pat) do
+					setpat(j - 1, t)
+				end
+				p.kpops = math.max(p.kpops, #v.pat)
+				if v.pat.l then
+					setpat(3, v.pat.l)
+					p.kloc = true
+				end
+				if v.pat.c then
+					setpat(4, v.pat.c)
+					p.kconst = true
+				end
+				vp.pat = pat
+				p.vars[i] = vp
+			end
+		end
 	end
 	local prologue = piece(function()
 		f:i32(0x10000)
@@ -1947,9 +2036,86 @@ local function jitpieces(jm)
 		f:call(nthtmp)
 		f:pop()
 	end)
+	-- an int or float kept as an i64 or f64 to an object & back.
+	-- Unboxing gives 0 for nil: a local that isn't set yet. For anything else it gives 0 too, or with strict,
+	-- for a local read on entry, returns 3 so eval runs the frame: only debug.setlocal can put one there
+	local boxint = snippet(function()
+		f:push(i64)
+		f:store(t64)
+		alloc.fitsi31(f, t64)
+		f:iff(V, function()
+			f:load(t64)
+			f:i32wrap()
+			f:refi31()
+		end, function()
+			f:load(t64)
+			f:call(alloc.boxi64)
+		end)
+		f:pop()
+	end)
+	local boxflt = snippet(function()
+		f:push(f64)
+		f:call(alloc.newf64)
+		f:pop()
+	end)
+	local function other(strict, ty)
+		if strict then
+			f:load(tv)
+			f:refisnull()
+			f:eqz()
+			f:iff(function()
+				f:i32(3)
+				f:ret()
+			end)
+		end
+		if ty == i64 then
+			f:i64(0)
+		else
+			f:f64(0)
+		end
+	end
+	local function unboxint(strict) return snippet(function()
+		f:push(V)
+		f:store(tv)
+		f:load(tv)
+		f:reftest(M.ref(M.heap.i31))
+		f:iff(i64, function()
+			f:load(tv)
+			f:refcast(M.ref(M.heap.i31))
+			f:i31gets()
+			f:i64extends()
+		end, function()
+			f:load(tv)
+			f:reftest(M.ref(int))
+			f:iff(i64, function()
+				f:load(tv)
+				f:refcast(M.ref(int))
+				f:structget(int, 'val')
+			end, function()
+				other(strict, i64)
+			end)
+		end)
+		f:pop()
+	end) end
+	local function unboxflt(strict) return snippet(function()
+		f:push(V)
+		f:store(tv)
+		f:load(tv)
+		f:reftest(M.ref(float))
+		f:iff(f64, function()
+			f:load(tv)
+			f:refcast(M.ref(float))
+			f:structget(float, 'val')
+		end, function()
+			other(strict, f64)
+		end)
+		f:pop()
+	end) end
 	-- the locals' declarations, without their count: the JIT adds one for Lua's params & locals
-	local vty = {}
+	local vty, i64ty, f64ty = {}, {}, {}
 	jm:encodevt(vty, V)
+	jm:encodevt(i64ty, i64)
+	jm:encodevt(f64ty, f64)
 	return {
 		ops = pieces,
 		oplen = oplen,
@@ -1969,6 +2135,14 @@ local function jitpieces(jm)
 		locals = bytestr(f.localbc, 1, #f.localbc),
 		nlocdecl = f.localbcn,
 		vty = bytestr(vty, 1, #vty),
+		i64ty = bytestr(i64ty, 1, #i64ty),
+		f64ty = bytestr(f64ty, 1, #f64ty),
+		boxint = boxint,
+		boxflt = boxflt,
+		unboxint = unboxint(),
+		unboxflt = unboxflt(),
+		unboxintx = unboxint(true),
+		unboxfltx = unboxflt(true),
 		-- 0 based local indices. Lua's params & locals come after all of these
 		loc0 = #f.localty,
 		pclocal = ctx.pc.r - 1,

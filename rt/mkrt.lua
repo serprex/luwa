@@ -36,7 +36,7 @@ local inline = {}
 for _, f in ipairs{ _stack.tmppush, _stack.tmppop, _stack.reserve, _stack.sget, _stack.sset, _stack.nthtmp,
 		_stack.stacklen, _stack.ftop, _stack.fget, _stack.fset, _stack.extendtmp, _stack.setstacklen, _stack.scopy,
 		_stack.fpush, require('frame').callone, require('frame').retone,
-		require('alloc').boxi64, require('alloc').typeof } do
+		require('alloc').boxi64, require('alloc').newf64, require('alloc').typeof } do
 	inline[assert(f)] = true
 end
 local nextern = 0

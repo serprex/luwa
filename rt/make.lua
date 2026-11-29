@@ -767,7 +767,15 @@ function funcmeta:locals(lty, n)
 	return table.unpack(ret)
 end
 
+-- Opcodes by method name. Ops whose opcode depends on the operand type map the type to it: ops.ges[i32].
+-- Exported, for code that writes wasm without a funcmeta
+local ops = {
+	unreachable = 0x00, nop = 0x01, block = 0x02, loop = 0x03, iff = 0x04, ['else'] = 0x05, ['end'] = 0x0b,
+	br = 0x0c, brif = 0x0d, brtable = 0x0e, ret = 0x0f,
+	drop = 0x1a, load = 0x20, store = 0x21, tee = 0x22, loadg = 0x23, storeg = 0x24,
+}
 local function mkconstop(name, ty, op, encoder)
+	ops[name] = op
 	funcmeta[name] = function(self, x)
 		assert(x)
 		self:emit(op)
@@ -781,11 +789,11 @@ mkconstop('f32', f32, 0x43, encode_f32)
 mkconstop('f64', f64, 0x44, encode_f64)
 
 function funcmeta:unreachable()
-	self:emit(0x00)
+	self:emit(ops.unreachable)
 	self:unreach()
 end
 function funcmeta:nop()
-	self:emit(0x01)
+	self:emit(ops.nop)
 end
 
 -- Block type args: nothing, a value type, a list of result types,
@@ -814,52 +822,52 @@ end
 function funcmeta:block(...)
 	local ty, block = blockargs(...)
 	local params, results = blocksig(ty)
-	self:emit(0x02)
+	self:emit(ops.block)
 	self:emitblockty(params, results)
 	self:pushscope('block', params, results)
 	block(self.scope)
 	self:popscope()
-	self:emit(0x0b)
+	self:emit(ops['end'])
 end
 function funcmeta:loop(...)
 	local ty, block = blockargs(...)
 	local params, results = blocksig(ty)
-	self:emit(0x03)
+	self:emit(ops.loop)
 	self:emitblockty(params, results)
 	self:pushscope('loop', params, results)
 	block(self.scope)
 	self:popscope()
-	self:emit(0x0b)
+	self:emit(ops['end'])
 end
 function funcmeta:load(x)
-	self:emit(0x20)
+	self:emit(ops.load)
 	self:emituint(x-1)
 	self:push(self.localty[x])
 end
 function funcmeta:store(x)
-	self:emit(0x21)
+	self:emit(ops.store)
 	self:emituint(x-1)
 	self:popt(self.localty[x])
 end
 function funcmeta:tee(x)
-	self:emit(0x22)
+	self:emit(ops.tee)
 	self:emituint(x-1)
 	self:popt(self.localty[x])
 	self:push(self.localty[x])
 end
 function funcmeta:loadg(x)
-	self:emit(0x23)
+	self:emit(ops.loadg)
 	self:emituint(self.mod:global(x))
 	self:push(x.type)
 end
 function funcmeta:storeg(x)
 	assert(x.mut == 1 or x.mut == true)
-	self:emit(0x24)
+	self:emit(ops.storeg)
 	self:emituint(self.mod:global(x))
 	self:popt(x.type)
 end
 function funcmeta:drop()
-	self:emit(0x1a)
+	self:emit(ops.drop)
 	self:pop()
 end
 -- ty is needed when selecting refs, it's inferred when the operands are refs
@@ -885,7 +893,7 @@ function funcmeta:iff(...)
 	local ty, brif, brelse = blockargs(...)
 	local params, results = blocksig(ty)
 	self:popt(i32)
-	self:emit(0x04)
+	self:emit(ops.iff)
 	self:emitblockty(params, results)
 	assert(brelse or #params == #results, 'if without else must not change the stack')
 	self:pushscope('if', params, results)
@@ -897,22 +905,22 @@ function funcmeta:iff(...)
 			self:pop()
 		end
 		self:pushts(params)
-		self:emit(0x05)
+		self:emit(ops['else'])
 		self:pushscope('if', params, results)
 		brelse(self.scope)
 		self:popscope()
 	end
-	self:emit(0x0b)
+	self:emit(ops['end'])
 end
 
 function funcmeta:br(scope)
-	self:emit(0x0c)
+	self:emit(ops.br)
 	self:emitscope(scope)
 	self:unreach()
 end
 function funcmeta:brif(scope)
 	self:popt(i32)
-	self:emit(0x0d)
+	self:emit(ops.brif)
 	local scp = self:labelidx(scope)
 	self:emitscope(scp)
 	-- values left behind are typed as the label's types
@@ -924,7 +932,7 @@ function funcmeta:brif(scope)
 end
 function funcmeta:brtable(...)
 	self:popt(i32)
-	self:emit(0x0e)
+	self:emit(ops.brtable)
 	local scopes = {...}
 	assert(#scopes > 0)
 	while #scopes > 1 and scopes[#scopes] == scopes[#scopes-1] do
@@ -943,7 +951,7 @@ function funcmeta:brtable(...)
 end
 function funcmeta:ret()
 	self:checktop(self.fn.results)
-	self:emit(0x0f)
+	self:emit(ops.ret)
 	self:unreach()
 end
 function funcmeta:currentmemory()
@@ -1047,6 +1055,7 @@ local function mkopcore(self, name, tymap, a, tyret)
 	end
 end
 local function mkunop(name, tymap, tyret)
+	ops[name] = tymap
 	funcmeta[name] = function(self)
 		local a = self:pop()
 		assert(a ~= bot, name .. ' on unreachable stack needs a known type')
@@ -1054,6 +1063,7 @@ local function mkunop(name, tymap, tyret)
 	end
 end
 local function mkbinop(name, tymap, tyret)
+	ops[name] = tymap
 	funcmeta[name] = function(self)
 		local a = self:pop()
 		local b = self:pop()
@@ -2112,6 +2122,7 @@ local function depfile(out)
 end
 
 return {
+	ops = ops,
 	dep = dep,
 	depfile = depfile,
 	i32 = i32,
