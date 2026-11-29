@@ -419,6 +419,18 @@ mkMop('NewIdxWalk', {
 	arg = {'obj', 'obj', 'obj'},
 	out = 'obj',
 })
+-- IdxWalk & NewIdxWalk with an int key kept as an i64, JIT only
+mkMop('IdxWalkI', {
+	stmt = true,
+	arg = {'obj', 'i64'},
+	out = 'obj',
+})
+mkMop('NewIdxWalkI', {
+	stmt = true,
+	alloc = true,
+	arg = {'obj', 'i64', 'obj'},
+	out = 'obj',
+})
 mkMop('IdxSelf', {
 	stmt = true,
 	out = 'obj',
@@ -877,6 +889,21 @@ op(bc.TblSet, function(b)
 		b:If(Truthy(b:MetaGet(t, Str('__newindex'))), walk, function(b) b:Error('index', t, k) end)
 	end)
 end)
+-- int key the JIT has as an i64, boxed only for a metamethod or an error
+top(bc.TblSet, { I }, function(b)
+	local k = b:PopN(I)
+	local t = b:Pop()
+	local v = b:Pop()
+	local function walk(b)
+		local h = b:NewIdxWalkI(t, k, v)
+		b:If(Truthy(h), function(b) b:CallMeta('none', h, b:IdxSelf(), NumObj(b, k), v) end)
+	end
+	b:Typeck({t}, {
+		{types.tbl, walk},
+	}, function(b)
+		b:If(Truthy(b:MetaGet(t, Str('__newindex'))), walk, function(b) b:Error('index', t, NumObj(b, k)) end)
+	end)
+end)
 
 -- What a compare does with its result c, an i32 flag. Compares push true or false.
 -- The fused compare & jump ops (JifLt etc) sit right before a Jif or JifNot, which only runs
@@ -1184,6 +1211,18 @@ op(bc.Idx, function(b)
 	local recv = b:IdxSelf()
 	b:If(Truthy(recv),
 		function(b) b:CallMeta('norm', v, recv, k) end,
+		function(b) b:Push(v) end)
+end)
+top(bc.Idx, { I }, function(b)
+	local k = b:PopN(I)
+	local t = b:Pop()
+	b:IfNot(IsTblOrVec(t), function(b)
+		b:IfNot(Truthy(b:MetaGet(t, Str('__index'))), function(b) b:Error('index', t, NumObj(b, k)) end)
+	end)
+	local v = b:IdxWalkI(t, k)
+	local recv = b:IdxSelf()
+	b:If(Truthy(recv),
+		function(b) b:CallMeta('norm', v, recv, NumObj(b, k)) end,
 		function(b) b:Push(v) end)
 end)
 
