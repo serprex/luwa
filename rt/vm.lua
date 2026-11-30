@@ -562,6 +562,12 @@ defEmit('StrByte', {'i32'}, function(f, mop, ctx, i)
 	f:load(i)
 	f:arrayget(bytes, false)
 end)
+defEmit('OneByte', {'i32'}, function(f, mop, ctx, i)
+	f:store(i)
+	f:loadg(_string.onebyte)
+	f:load(i)
+	f:arrayget(alloc.vals)
+end)
 callmop('TblGetI', _table.tblgeti)
 callmop('VargGet', frame.varg)
 -- In & SetOut use the wasm locals the inlining piece gives in ctx.inargs & ctx.outs, Bail branches to its ctx.bail
@@ -1569,7 +1575,7 @@ defMop('Syscall', function(mop, ctx)
 			rawset = { err = std.rawset },
 			next = { err = std.next },
 			string_byte = { err = std.string_byte },
-			string_char = std.string_char,
+			string_char = { err = std.string_char },
 			coro_status = stdcoro.coro_status,
 			coro_running = stdcoro.coro_running,
 			coro_create = stdcoro.coro_create,

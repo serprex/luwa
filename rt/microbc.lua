@@ -556,6 +556,11 @@ local StrByte = mkMop('StrByte', {
 	arg = {'str', 'i32'},
 	out = 'i32',
 })
+-- The one byte string of byte i, i in 0..255
+local OneByte = mkMop('OneByte', {
+	arg = {'i32'},
+	out = 'obj',
+})
 -- t[i] without metamethods. Nothing in an op changes tables before it reads, so it's pure
 local TblGetI = mkMop('TblGetI', {
 	arg = {'tbl', 'i64'},
@@ -1454,6 +1459,21 @@ builtin('string_byte', {
 		end
 		b:Typeck({A.arg(0), A.arg(1)}, {
 			{types.str, types.int, function(b, s, i) byte(b, s, LoadInt31(i)) end},
+		}, A.bail)
+	end,
+})
+-- string.char(c): c in 0..255
+builtin('string_char', {
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.int, function(b, i)
+				-- an int struct reads as -2^31 & bails
+				local c = LoadInt31(i)
+				b:If(And(Le(Int(0), c), Le(c, Int(255))),
+					function(b) A.ret(b, { OneByte(c) }) end,
+					A.bail)
+			end},
 		}, A.bail)
 	end,
 })

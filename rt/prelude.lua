@@ -724,17 +724,6 @@ local function posrelat(i, len)
 	end
 end
 
--- the wasm string.char wraps values outside 0-255, so check them here
-function string.char(...)
-	local t = { ... }
-	for i = 1, _select('#', ...) do
-		local c = tointeger(t[i])
-		if not c or c < 0 or c > 255 then
-			_error("bad argument #" .. i .. " to 'char' (" .. (c and "value out of range" or "number has no integer representation") .. ")")
-		end
-	end
-	return string_char(...)
-end
 -- s as a string, numbers turn into strings
 local function checkstr(s, n, fname, argc)
 	local ty = _type(s)
@@ -2507,11 +2496,12 @@ end
 
 -- The args the wasm builtins that call argerror take, one letter each: s string (a number turns into one),
 -- i integer (a number string turns into a number, a float with an integer value into an integer),
--- n number (a number string turns into a float), t table, T table or string, m nil or table, v anything but no arg.
--- ? after a letter lets that arg be nil. Args past the letters stay as they are
+-- n number (a number string turns into a float), t table, T table or string, m nil or table, v anything but no arg,
+-- b integer in 0..255. ? after a letter lets that arg be nil, * after the last one makes it every arg from there on.
+-- Args past the letters stay as they are
 local argspecs = {
 	[_rawget] = 't', [rawset] = 't', [rawlen] = 'T', [_next] = 't', [_select] = 'i',
-	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?',
+	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?', [string_char] = 'b*',
 	[debug_setmetatable] = 'vm', [math.log] = 'nn?', [math.atan] = 'nn?', [_type] = 'v',
 }
 for _, k in _next, { 'abs', 'ceil', 'floor', 'sin', 'cos', 'tan', 'asin', 'acos', 'exp' } do
@@ -2519,8 +2509,9 @@ for _, k in _next, { 'abs', 'ceil', 'floor', 'sin', 'cos', 'tan', 'asin', 'acos'
 end
 for fn, spec in _next, argspecs do
 	local list = {}
-	for c, opt in string.gmatch(spec, '(%a)(%??)') do
+	for c, opt in string.gmatch(spec, '(%a)([%?%*]?)') do
 		list[#list+1] = { c, opt == '?' }
+		list.rep = opt == '*'
 	end
 	argspecs[fn] = list
 end
@@ -2529,6 +2520,14 @@ local argexpect = { s = 'string', i = 'number', n = 'number', t = 'table', T = '
 local function argconv(c, opt, v, none)
 	if none and c == 'v' and not opt then
 		return nil, 'value expected'
+	end
+	-- b: an int in 0..255
+	if c == 'b' then
+		local x, msg = argconv('i', opt, v, none)
+		if x and (x < 0 or x > 255) then
+			return nil, 'value out of range'
+		end
+		return x, msg
 	end
 	local ty = _type(v)
 	if c == 'v' or (opt or c == 'm') and v == nil then
@@ -2570,8 +2569,13 @@ local function argerror(...)
 	local n = _select('#', ...)
 	local args = { ... }
 	local changed = false
-	for i = 1, spec and #spec or 0 do
-		local v, msg = argconv(spec[i][1], spec[i][2], args[i], i > n)
+	local cnt = spec and #spec or 0
+	if cnt > 0 and spec.rep and n > cnt then
+		cnt = n
+	end
+	for i = 1, cnt do
+		local sp = spec[i] or spec[#spec]
+		local v, msg = argconv(sp[1], sp[2], args[i], i > n)
 		if msg then
 			-- like luaL_argerror: a method's self isn't counted
 			local name, what = callname(list, off + 1)
