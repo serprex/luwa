@@ -345,6 +345,7 @@ local function mod()
 		_data = {},
 		_tag = {},
 		_declfunc = {},
+		_custom = {},
 		fcache = {},
 		ids = {},
 		dataids = {},
@@ -1734,6 +1735,12 @@ function modmeth:export(name, obj)
 	return obj
 end
 
+-- A custom section, written after the name section. str is its contents
+
+function modmeth:custom(name, str)
+	push(self._custom, { name = name, str = str })
+end
+
 -- Start
 
 function modmeth:start(fu)
@@ -1766,6 +1773,14 @@ local function passivedata(data)
 end
 
 -- Main
+
+-- A name for a func with none: where its body is, like jit:2075 for rt/jit.lua line 2075
+local function funcwhere(fn)
+	local info = type(fn.bgen) == 'function' and debug.getinfo(fn.bgen, 'S')
+	if info and info.linedefined > 0 then
+		return (info.short_src:match('([^/]*)%.lua$') or info.short_src) .. ':' .. info.linedefined
+	end
+end
 
 local function writeSection(chunks, id, bc)
 	local header = {id}
@@ -2021,8 +2036,9 @@ function modmeth:compile()
 	end
 	for i = 1, #self._func do
 		local fn = self._func[i].fn
-		if fn.name then
-			names[#names+1] = { self.fcache[fn], fn.name }
+		local name = fn.name or funcwhere(fn)
+		if name then
+			names[#names+1] = { self.fcache[fn], name }
 		end
 	end
 	if #names > 0 then
@@ -2038,6 +2054,15 @@ function modmeth:compile()
 		encode_varuint(bc, #sub)
 		for i = 1, #sub do
 			bc[#bc+1] = sub[i]
+		end
+		writeSection(chunks, 0, bc)
+	end
+	for i = 1, #self._custom do
+		local c = self._custom[i]
+		local bc = {}
+		encode_string(bc, c.name)
+		for j = 1, #c.str do
+			bc[#bc+1] = c.str:byte(j)
 		end
 		writeSection(chunks, 0, bc)
 	end
@@ -2160,6 +2185,7 @@ return {
 	mod = mod,
 	func = func,
 	namefuncs = namefuncs,
+	funcwhere = funcwhere,
 	global = global,
 	tag = tag,
 	data = data,

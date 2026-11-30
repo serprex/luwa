@@ -7,6 +7,8 @@ const pjson = JSON.parse(fs.readFileSync(new URL('package.json', import.meta.url
 rt().then(async runt => {
 	runt.mod.genesis();
 	const env = runt.mod.initPrelude();
+	// so JIT names can name prelude functions
+	if (runt.jit && runt.jit.names) runt.jit.names.env = env;
 	await runt.evalWait();
 	if (process.argv.length < 3) {
 		if (process.stdin.isTTY) {

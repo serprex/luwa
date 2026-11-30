@@ -35,6 +35,9 @@ async function rtwathen(ab) {
 	ffi.mod = inst.instance.exports;
 	const nojit = isnode && process.env.LUWA_NOJIT;
 	ffi.jit = nojit ? null : new JIT(host, ffi.mod);
+	// an rt.wasm from before mkrt wrote luwa.jitnames can't be named
+	if (ffi.jit && JIT.names && WebAssembly.Module.customSections(inst.module, 'luwa.jitnames').length)
+		ffi.jit.names = new JITNames(ffi, inst.module);
 	return ffi;
 }
 
@@ -58,8 +61,10 @@ JIT.prototype.flush = function() {
 	const len = m.jitend();
 	const t1 = JIT.time && performance.now();
 	let inst;
+	let code = new Uint8Array(m.jitmem.buffer, start, len);
+	if (this.names) code = this.names.add(code, fns, ok);
 	try {
-		inst = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(m.jitmem.buffer, start, len)), this.imports);
+		inst = new WebAssembly.Instance(new WebAssembly.Module(code), this.imports);
 	} catch (e) {
 		// a bug in the JIT. Keep interpreting
 		console.error('jit:', e.message);
@@ -72,13 +77,108 @@ JIT.prototype.flush = function() {
 		JIT.time.bytes += len;
 	}
 	for (let i = 0; i < fns.length; i++) if (ok[i]) m.jitset(fns[i], inst.exports['f' + i]);
+	if (JIT.time) for (let i = 0; i < fns.length; i++) if (!ok[i]) JIT.time.no.push(this.names ? this.names.of(fns[i]) : '?');
 }
-// LUWA_JITTIME=1 prints how long joining & compiling took
-JIT.time = isnode && process.env.LUWA_JITTIME ? { join: 0, compile: 0, fns: 0, bytes: 0 } : null;
+// LUWA_JITTIME=1 prints how long joining & compiling took, & the functions the JIT can't handle
+JIT.time = isnode && process.env.LUWA_JITTIME ? { join: 0, compile: 0, fns: 0, bytes: 0, no: [] } : null;
 if (JIT.time) process.on('exit', () => {
 	const t = JIT.time;
 	console.error(`jit: ${t.fns} fns, ${t.bytes} bytes, join ${t.join.toFixed(2)}ms, compile ${t.compile.toFixed(2)}ms`);
+	if (t.no.length) console.error(`jit: can't handle ${t.no.length}: ${t.no.join(' ')}`);
 });
+// LUWA_JITNAMES=1, or running under node's --cpu-prof or --prof, gives JIT modules a name section,
+// so profiles show each JIT'd function as source:line & the rt funcs copied into the module by name
+JIT.names = isnode && !!(process.env.LUWA_JITNAMES || process.env.LUWA_JITTIME ||
+	process.execArgv.some(a => a === '--cpu-prof' || a === '--prof'));
+
+// Names for JIT modules. mkrt puts the copied rt funcs' names in rt.wasm's luwa.jitnames section
+function JITNames(ffi, rtmod) {
+	this.ffi = ffi;
+	const sec = WebAssembly.Module.customSections(rtmod, 'luwa.jitnames')[0];
+	const lines = new TextDecoder().decode(sec).split('\n');
+	const [own, first] = lines[0].split(' ').map(Number);
+	this.own = lines.slice(1).map((name, i) => [own + i, 'jit/' + name]);
+	this.first = first;
+	this.enc = new TextEncoder();
+	// prelude functions have no info, they get a name from where they are in _ENV, once env is set
+	this.env = null;
+	this.envnames = null;
+	this.keys = null;
+	this.anon = new Map();
+}
+// source:linedefined, or a prelude function's name like string.gsub
+JITNames.prototype.of = function(fn) {
+	const ffi = this.ffi, m = ffi.mod;
+	if (!this.keys) {
+		const k = s => ffi.newstr(s);
+		this.keys = { src: k('short_src'), def: k('linedefined') };
+	}
+	const info = m.fninfo(fn);
+	if (info !== null) {
+		const src = new TextDecoder().decode(ffi.strbytes(m.tblget(info, this.keys.src)));
+		return `${src}:${m.intval(m.tblget(info, this.keys.def))}`;
+	}
+	if (!this.envnames && this.env) this.envnames = this.walk();
+	const known = this.envnames && this.envnames.get(fn);
+	if (known) return 'prelude/' + known;
+	// a local function of the prelude: a number, in the order they got JIT'd
+	if (!this.anon.has(fn)) this.anon.set(fn, this.anon.size + 1);
+	return 'prelude/?' + this.anon.get(fn);
+}
+// functions in _ENV & in its tables (string, table, ..), by name
+JITNames.prototype.walk = function() {
+	const m = this.ffi.mod, names = new Map();
+	const str = v => new TextDecoder().decode(this.ffi.strbytes(v));
+	const each = (t, f) => {
+		for (let [k, v] = m.tblnext(t, null); k !== null; [k, v] = m.tblnext(t, k)) f(k, v);
+	};
+	each(this.env, (k, v) => {
+		if (m.typeof(k) !== 4) return;
+		const ty = m.typeof(v);
+		if (ty === 7 && !names.has(v)) names.set(v, str(k));
+		else if (ty === 3 && v !== this.env) each(v, (k2, v2) => {
+			if (m.typeof(k2) === 4 && m.typeof(v2) === 7 && !names.has(v2)) names.set(v2, str(k) + '.' + str(k2));
+		});
+	});
+	return names;
+}
+// The module with a name section added at its end
+JITNames.prototype.add = function(code, fns, ok) {
+	const out = [];
+	const uleb = n => {
+		do {
+			let b = n & 127;
+			n >>>= 7;
+			out.push(n ? b | 128 : b);
+		} while (n);
+	};
+	const name = s => {
+		const b = this.enc.encode(s);
+		uleb(b.length);
+		for (const x of b) out.push(x);
+	};
+	const list = this.own.slice();
+	for (let i = 0; i < fns.length; i++) if (ok[i]) list.push([this.first + i, this.of(fns[i])]);
+	// the function names subsection
+	uleb(list.length);
+	for (const [i, s] of list) {
+		uleb(i);
+		name(s);
+	}
+	const sub = out.splice(0);
+	name('name');
+	out.push(1);
+	uleb(sub.length);
+	for (const x of sub) out.push(x);
+	const body = out.splice(0);
+	out.push(0);
+	uleb(body.length);
+	const r = new Uint8Array(code.length + out.length + body.length);
+	r.set(code);
+	r.set(out, code.length);
+	r.set(body, code.length + out.length);
+	return r;
+}
 export default function mkrt() {
 	return rtwa.then(rtwathen);
 }
