@@ -79,14 +79,15 @@ return {
 	JifNotEq = 76,
 	TblAddK = 77,
 	LoadInt31 = 78,
+	ToStr = 79,
 	-- Builtins written in microcode (microbc's builtins), each the first op of its builtin's bytecode.
 	-- They come last, std's fn_info takes every op from BType on as a builtin
-	BType = 79,
-	BMathType = 80,
-	BRawequal = 81,
-	BRawlen = 82,
-	BRawget = 83,
-	BMathAbs = 84,
-	BMathFloor = 85,
-	BMathCeil = 86,
+	BType = 80,
+	BMathType = 81,
+	BRawequal = 82,
+	BRawlen = 83,
+	BRawget = 84,
+	BMathAbs = 85,
+	BMathFloor = 86,
+	BMathCeil = 87,
 }

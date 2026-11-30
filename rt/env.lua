@@ -73,7 +73,7 @@ local genesis = func(function(f)
 		f:loadg(GS[string.char(b)])
 	end
 	f:arraynewfixed(alloc.vals, 256)
-	f:storeg(require('std').onebyte)
+	f:storeg(require('_string').onebyte)
 	f:call(require('stdstr').initclasses)
 end)
 
@@ -163,7 +163,10 @@ local initPrelude = func(R.tbl, function(f)
 		GS.captures, GF._captures,
 		GS.fltdigits, GF._fltdigits,
 		GS.fmtint, GF._fmtint,
-		GS.findplain, GF._findplain)
+		GS.findplain, GF._findplain,
+		GS.tbclist, GF._tbclist,
+		GS.gsub, GF._gsub,
+		GS.find, GF._find)
 
 	addmod(GS.coroutine,
 		GS.create, GF.coro_create,

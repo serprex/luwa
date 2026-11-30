@@ -108,6 +108,8 @@ coro:define{
 	{ M.refnull(coro), mut = true, name = 'caller' },
 	{ M.refnull(stack), mut = true, name = 'stack' },
 	{ M.refnull(frames), mut = true, name = 'data' },
+	-- the prelude's list of its to-be-closed variables, see _luwa.tbclist
+	{ V, mut = true, name = 'tbc' },
 }
 -- Captured variable, stored in a local's slot. Not a Lua value
 -- id is 0 until debug.upvalueid asks for one
@@ -375,6 +377,7 @@ local newcoro = func(M.ref(coro), function(f)
 	f:refnull(coro)
 	f:refnull(stack)
 	f:refnull(frames)
+	f:refnull(M.heap.eq)
 	f:structnew(coro)
 end)
 
