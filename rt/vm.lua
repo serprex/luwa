@@ -98,7 +98,14 @@ end
 -- Gives the function's JIT'd code, or null while it has none
 local JITHOT = 500
 -- How deep JIT'd code calls JIT'd code on the wasm stack, see jitpieces' runframes. Deeper goes through eval
-local JITDEPTH = 200
+local JITDEPTH = frame.JITDEPTH
+-- the JIT'd code's last params when it isn't a direct call: dargs -1 & no args
+local function pushnoargs(f)
+	f:i32(-1)
+	for _ = 1, alloc.JITNARG do
+		f:refnull(M.heap.eq)
+	end
+end
 local hotcode = func(R.functy, R.jitfty, function(f, fn)
 	local cell = f:locals(R.jitcell)
 	local code = f:locals(R.jitfty)
@@ -1673,6 +1680,7 @@ local eval = func(i32, function(f)
 			f:load(bc)
 			f:load(consts)
 			f:load(frees)
+			pushnoargs(f)
 			f:load(code)
 			f:callref(alloc.jitfty)
 			f:tee(jr)
@@ -1720,7 +1728,13 @@ end)
 -- The JIT function's params are base, locbase, pc, bc, consts & frees, the same as eval's locals.
 -- Inside an op, pc is the pc after the opcode, like in eval
 local function jitpieces(jm)
-	local f = jm:builder({ i32, i32, i32, R.bytes, R.vals, R.vals }, { i32 })
+	local fparams = { i32, i32, i32, R.bytes, R.vals, R.vals, i32 }
+	for _ = 1, alloc.JITNARG do
+		fparams[#fparams+1] = V
+	end
+	local f = jm:builder(fparams, { i32 })
+	-- dargs & the direct call's args, see dcall
+	local dargs = 7
 	local ctx = {
 		f = f,
 		jit = true,
@@ -1746,6 +1760,13 @@ local function jitpieces(jm)
 	local farr = f:locals(R.i32s)
 	local cfn = f:locals(R.functy)
 	local ccode = f:locals(R.jitfty)
+	-- the frames it started with, & gstack while writing back, see wbguard
+	local entryframes = f:locals(R.frames)
+	local curstack = f:locals(R.stack)
+	-- dcall's function & args (dret's results), the callee's base, & its function's slot
+	local dfn = f:locals(V)
+	local dout = table.pack(f:locals(V, alloc.JITNARG))
+	local dpc, dfs = f:locals(i32, 2)
 	-- The JIT keeps the top of the Lua stack in these locals between ops, see jit.lua
 	local NSLOT = 16
 	-- & when known to be ints or floats, in these, NSLOT i64s then NSLOT f64s
@@ -1758,6 +1779,21 @@ local function jitpieces(jm)
 	-- for boxing & unboxing numbers
 	local t64 = f:locals(i64)
 	local tv = f:locals(V)
+	-- Before using the Lua stack or the frames, see frame.unlazy
+	local function unlazy(f)
+		f:load(entryframes)
+		f:load(entrystack)
+		f:load(myat)
+		f:call(frame.unlazy)
+	end
+	-- Leaves 1 when this frame is lazy: a direct call whose frame isn't counted in the frames' & Lua stack's
+	-- lengths yet. Its caller wrote its record & function past those ends, see dcall
+	local function islazy(f)
+		f:load(myat)
+		f:load(entryframes)
+		f:structget(frames, 'len')
+		f:geu()
+	end
 	local oplist = {}
 	for op in pairs(microbc.ops) do
 		oplist[#oplist+1] = op
@@ -1807,10 +1843,12 @@ local function jitpieces(jm)
 		end
 		return { code = bytestr(f.bcode, start + 1, #f.bcode), gaps = f.gaps }
 	end
-	-- ops that use the Lua stack other than with Push, Pop & Peek, or leave the op for a call or return
+	-- ops that use the Lua stack other than with Push, Pop & Peek, leave the op for a call or return,
+	-- or read the frame (VargCount)
 	local m = microbc.mops
 	local stackmops = { [m.CallChain] = true, [m.Ret] = true, [m.VargPush] = true, [m.VargPushN] = true,
-		[m.AppendN] = true, [m.AppendVarg] = true, [m.Syscall] = true, [m.MakeClosure] = true }
+		[m.AppendN] = true, [m.AppendVarg] = true, [m.Syscall] = true, [m.MakeClosure] = true,
+		[m.VargCount] = true }
 	local pieces, oplen = {}, {}
 	for _, op in ipairs(oplist) do
 		local p = piece(function() gens[op]({}) end)
@@ -1874,7 +1912,24 @@ local function jitpieces(jm)
 		f:store(budget)
 		f:loadg(gstack)
 		f:store(entrystack)
-		frame.ftop(f, farr, myat)
+		f:loadg(gframes)
+		f:store(entryframes)
+		-- a direct call packs its frame index & arg count in dargs, see dcall
+		f:load(dargs)
+		f:i32(0)
+		f:ges()
+		f:iff(function()
+			f:load(dargs)
+			f:i32(3)
+			f:shru()
+			f:store(myat)
+			f:load(dargs)
+			f:i32(7)
+			f:band()
+			f:store(dargs)
+		end, function()
+			frame.ftop(f, farr, myat)
+		end)
 		f:loadg(frame.setlocals)
 		f:store(epoch)
 	end)
@@ -1969,6 +2024,7 @@ local function jitpieces(jm)
 			f:structget(functy, 'consts')
 			f:load(cfn)
 			f:structget(functy, 'frees')
+			pushnoargs(f)
 			f:load(ccode)
 			f:callref(alloc.jitfty)
 			f:tee(xcode)
@@ -1994,6 +2050,7 @@ local function jitpieces(jm)
 		f:tee(budget)
 		f:eqz()
 		f:iff(function()
+			unlazy(f)
 			setf(f, 'pc', function() f:load(ctx.pc.r) end)
 			f:i32(2)
 			f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
@@ -2001,6 +2058,301 @@ local function jitpieces(jm)
 		end)
 	end)
 	local begap = assert(backedge.gaps[1])
+	-- a Pop or Push gap of an object, like the Pop & Push emits
+	local function gpop()
+		f:gap{ kind = 'pop', sp = js.sp }
+		f:push(V)
+		js.sp = js.sp - 1
+		js.low = math.min(js.low, js.sp)
+	end
+	local function gpush()
+		f:gap{ kind = 'push', sp = js.sp }
+		f:pop()
+		js.sp = js.sp + 1
+		js.top = math.max(js.top, js.sp)
+	end
+	-- A piece that uses slots, with the counts jit.lua wants, like an op's
+	local function slotpiece(fn)
+		local p = piece(fn)
+		p.need, p.top = -js.low, js.top
+		p.fall = not js.dead and js.sp or nil
+		p.slots = true
+		return p
+	end
+	-- Direct call, jit.lua uses it for a Call op with one call, the function & its argc args in slots,
+	-- keeping retc results. When the function has JIT'd code & takes at least argc params, it calls the code
+	-- with call_ref, the args as wasm params (see alloc.jitfty), & the callee keeps them in its wasm locals.
+	-- The callee's frame is lazy: its record & its function at base-1 are written past the ends of the frames
+	-- & the Lua stack, & their lengths stay as they are. Only when the callee uses the Lua stack or the frames does
+	-- it count itself in them (unlazy), & with it the lazy frames under it, so a call that doesn't costs no more.
+	-- dargs passes the callee its frame index & argc, at * 8 + argc.
+	-- 4 back means it returned with the results in frame.dres, they go into slots & this function carries on.
+	-- Anything else means the callee left its JIT'd code, so this one leaves too (exit), writing back its
+	-- locals then. If it can't call directly it pushes the function & args & makes a normal call.
+	-- Slots under the function stay in slots, with room left for them under the callee's frame.
+	-- The under gaps are for them: 0 is i32.const of how many, 1 pushes them onto the Lua stack,
+	-- 2 writes them in that room (undset)
+	local function dcall(argc, retc)
+		for i = argc, 1, -1 do
+			gpop()
+			f:store(dout[i])
+		end
+		gpop()
+		f:store(dfn)
+		f:block(function(ok)
+			f:block(function(slow)
+				f:load(dfn)
+				f:i32(argc)
+				f:i32(retc)
+				f:load(myat)
+				f:load(ctx.base.r)
+				f:gap{ kind = 'under', 0 }
+				f:push(i32)
+				f:load(ctx.pc.r)
+				addk(f, 12)
+				f:call(frame.dsetup)
+				f:tee(dfs)
+				f:i32(0)
+				f:lts()
+				f:brif(slow)
+				f:load(dfs)
+				f:gap{ kind = 'under', 0 }
+				f:push(i32)
+				f:sub()
+				f:store(cbase)
+				f:load(dfn)
+				f:refcast(R.functy)
+				f:store(cfn)
+				f:load(dfs)
+				f:i32(1)
+				f:add()
+				f:tee(dpc)
+				f:load(dpc)
+				f:load(cfn)
+				f:structget(functy, 'paramc')
+				f:add()
+				f:i32(0)
+				f:load(cfn)
+				f:structget(functy, 'bc')
+				f:load(cfn)
+				f:structget(functy, 'consts')
+				f:load(cfn)
+				f:structget(functy, 'frees')
+				-- the callee's frame index, myat + sizeof, & argc, see dsetup & the prologue
+				f:load(myat)
+				f:i32(3)
+				f:shl()
+				f:i32(df.sizeof * 8 + argc)
+				f:add()
+				for i = 1, alloc.JITNARG do
+					if i <= argc then
+						f:load(dout[i])
+					else
+						f:refnull(M.heap.eq)
+					end
+				end
+				f:load(cfn)
+				f:structget(functy, 'jit')
+				f:structget(alloc.jitcell, 'code')
+				f:callref(alloc.jitfty)
+				f:tee(xcode)
+				f:i32(4)
+				f:eq()
+				f:brif(ok)
+				f:loadg(frame.jitdepth)
+				f:i32(1)
+				f:sub()
+				f:storeg(frame.jitdepth)
+				-- the callee left its JIT'd code, it counted its frame & so this one in the lengths first.
+				-- The slots under the function go in their room, if this frame is still there (see wbguard)
+				f:load(myat)
+				f:load(entryframes)
+				f:structget(frames, 'len')
+				f:lts()
+				f:iff(function()
+					f:load(entryframes)
+					f:structget(frames, 'arr')
+					f:load(myat)
+					f:i32(df.base)
+					f:add()
+					f:arrayget(alloc.i32s)
+					f:load(ctx.base.r)
+					f:eq()
+					f:iff(function()
+						f:gap{ kind = 'under', 2 }
+					end)
+				end)
+				f:load(xcode)
+				f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
+				f:unreach()
+			end)
+			-- the normal call, like CallChain's
+			unlazy(f)
+			f:gap{ kind = 'under', 1 }
+			f:load(dfn)
+			f:call(tmppush)
+			for i = 1, argc do
+				f:load(dout[i])
+				f:call(tmppush)
+			end
+			f:i32(argc)
+			f:i32(retc)
+			f:load(ctx.pc.r)
+			addk(f, 12)
+			f:i32(calltypes.norm)
+			f:call(frame.callone)
+			f:tee(xcode)
+			f:i32(-2)
+			f:eq()
+			f:iff(function()
+				f:load(ctx.bc.r)
+				f:load(ctx.pc.r)
+				f:i32(calltypes.norm)
+				f:call(frame.callchain)
+				f:store(xcode)
+			end)
+			f:load(xcode)
+			switchframe(f, ctx, nil, true)
+		end)
+		js.dead = false
+		f:load(dfs)
+		f:load(cbase)
+		f:call(frame.ddone)
+		-- debug.setlocal ran: the results go on the Lua stack & eval runs this frame, see runframes
+		f:loadg(frame.setlocals)
+		f:load(epoch)
+		f:ne()
+		f:iff(function()
+			unlazy(f)
+			f:gap{ kind = 'under', 1 }
+			for i = 1, retc do
+				f:loadg(frame.dres[i])
+				f:call(tmppush)
+			end
+			f:i32(0)
+			f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
+			f:unreach()
+		end)
+		for i = 1, retc do
+			f:loadg(frame.dres[i])
+			gpush()
+		end
+	end
+	-- Direct return, jit.lua uses it for a Return op with its c results in slots. In a direct call (dargs >= 0)
+	-- they go in frame.dres, & when frame.dpop says it's returned that way, it returns 4. Else they go on the Lua stack for a normal return
+	local function dret(c)
+		for i = c, 1, -1 do
+			gpop()
+			f:store(dout[i])
+		end
+		f:load(dargs)
+		f:i32(0)
+		f:ges()
+		f:iff(function()
+			for i = 1, alloc.JITNRES do
+				if i <= c then
+					f:load(dout[i])
+				else
+					f:refnull(M.heap.eq)
+				end
+				f:storeg(frame.dres[i])
+			end
+			f:load(myat)
+			f:load(ctx.base.r)
+			f:i32(c)
+			f:call(frame.dpop)
+			f:iff(function()
+				f:i32(4)
+				f:ret()
+			end)
+		end)
+		for i = 1, c do
+			f:load(dout[i])
+			f:call(tmppush)
+		end
+		f:call(frame.retone)
+		switchframe(f, ctx, nil)
+	end
+	-- Direct tail call, jit.lua uses it for a ReturnCall op with one call & the function & its argc args in slots.
+	-- In a direct call (dargs >= 0), when frame.dtail lets the function take over this frame, its code is called
+	-- with a wasm tail call, so it returns straight to this function's caller. Else a normal tail call, like CallChain's
+	local function dtail(argc)
+		for i = argc, 1, -1 do
+			gpop()
+			f:store(dout[i])
+		end
+		gpop()
+		f:store(dfn)
+		f:block(function(slow)
+			f:load(dargs)
+			f:i32(0)
+			f:lts()
+			f:brif(slow)
+			f:load(dfn)
+			f:i32(argc)
+			f:load(myat)
+			f:load(ctx.base.r)
+			f:call(frame.dtail)
+			f:eqz()
+			f:brif(slow)
+			f:load(dfn)
+			f:refcast(R.functy)
+			f:store(cfn)
+			f:load(ctx.base.r)
+			f:load(ctx.base.r)
+			f:load(cfn)
+			f:structget(functy, 'paramc')
+			f:add()
+			f:i32(0)
+			f:load(cfn)
+			f:structget(functy, 'bc')
+			f:load(cfn)
+			f:structget(functy, 'consts')
+			f:load(cfn)
+			f:structget(functy, 'frees')
+			f:load(myat)
+			f:i32(3)
+			f:shl()
+			f:i32(argc)
+			f:add()
+			for i = 1, alloc.JITNARG do
+				if i <= argc then
+					f:load(dout[i])
+				else
+					f:refnull(M.heap.eq)
+				end
+			end
+			f:load(cfn)
+			f:structget(functy, 'jit')
+			f:structget(alloc.jitcell, 'code')
+			f:retcallref(alloc.jitfty)
+		end)
+		unlazy(f)
+		f:load(dfn)
+		f:call(tmppush)
+		for i = 1, argc do
+			f:load(dout[i])
+			f:call(tmppush)
+		end
+		f:load(ctx.bc.r)
+		f:load(ctx.pc.r)
+		f:i32(calltypes.norm)
+		f:call(frame.tailchain)
+		switchframe(f, ctx, nil)
+	end
+	-- dcalls[argc * (JITNRES + 1) + retc + 1], drets[c + 1], dtails[argc + 1]
+	local dcalls, drets, dtails = {}, {}, {}
+	for argc = 0, alloc.JITNARG do
+		dtails[argc + 1] = slotpiece(function() dtail(argc) end)
+	end
+	for argc = 0, alloc.JITNARG do
+		for retc = 0, alloc.JITNRES do
+			dcalls[#dcalls+1] = slotpiece(function() dcall(argc, retc) end)
+		end
+	end
+	for c = 0, alloc.JITNRES do
+		drets[c + 1] = slotpiece(function() dret(c) end)
+	end
 	-- the code for a Push, Pop & Peek on the Lua stack itself
 	local function snippet(fn)
 		local start = #f.bcode
@@ -2031,17 +2383,75 @@ local function jitpieces(jm)
 		f:push(V)
 		f:call(sset)
 	end)
-	-- writing back is only safe while this function's frame is still on the same Lua stack:
-	-- the stack is the one it started with & reaches past its locals. Leaves that test less localc
+	-- writing back is only safe while this function's frame is still there: in the frames it started with,
+	-- with the same base, & its Lua stack reaches past its locals. After a direct call that stack may not be the
+	-- running one (the callee yielded), so gstack is set to it while writing back, & wbdone puts it back.
+	-- Leaves whether the frame is there, & how far the stack reaches past locbase for the JIT to test
 	local wbguard = snippet(function()
 		f:loadg(gstack)
+		f:store(curstack)
 		f:load(entrystack)
-		f:refeq()
+		f:storeg(gstack)
+		f:load(myat)
+		f:load(entryframes)
+		f:structget(frames, 'len')
+		f:lts()
+		f:iff(i32, function()
+			f:load(entryframes)
+			f:structget(frames, 'arr')
+			f:load(myat)
+			f:i32(df.base)
+			f:add()
+			f:arrayget(alloc.i32s)
+			f:load(ctx.base.r)
+			f:eq()
+		end, function()
+			f:i32(0)
+		end)
 		f:call(stacklen)
 		f:load(ctx.locbase.r)
 		f:sub()
 		f:pop()
 		f:pop()
+	end)
+	-- write a slot under a direct call's function in the room left for it, see dcall: entrystack[cbase++] = v
+	local undset = snippet(function()
+		f:push(V)
+		f:store(tv)
+		f:load(entrystack)
+		f:structget(stack, 'arr')
+		f:load(cbase)
+		f:load(tv)
+		f:arrayset(vals)
+		f:load(cbase)
+		f:i32(1)
+		f:add()
+		f:store(cbase)
+	end)
+	-- see unlazy
+	local unlazyc = snippet(function() unlazy(f) end)
+	-- ForPrep wrote its locals past a lazy frame's stack, clear the slot at locbase + n (n on the stack) after
+	-- reading them, as past the end has to be nil. Leaves whether it did: the JIT then sets them (dirty),
+	-- so writing back puts them there
+	local lnil = snippet(function()
+		f:push(i32)
+		f:store(at)
+		islazy(f)
+		f:iff(i32, function()
+			f:load(at)
+			f:load(ctx.locbase.r)
+			f:add()
+			f:refnull(M.heap.eq)
+			f:call(sset)
+			f:i32(1)
+		end, function()
+			f:i32(0)
+		end)
+		f:pop()
+	end)
+	local wbdone = snippet(function()
+		f:load(curstack)
+		f:storeg(gstack)
 	end)
 	local realpush = snippet(function()
 		f:push(V)
@@ -2152,6 +2562,15 @@ local function jitpieces(jm)
 		callsget = callsget,
 		callsset = callsset,
 		wbguard = wbguard,
+		wbdone = wbdone,
+		undset = undset,
+		unlazy = unlazyc,
+		lnil = lnil,
+		dcalls = dcalls,
+		drets = drets,
+		dtails = dtails,
+		-- 0 based, the args follow it
+		dargs = dargs - 1,
 		locals = bytestr(f.localbc, 1, #f.localbc),
 		nlocdecl = f.localbcn,
 		vty = bytestr(vty, 1, #vty),
