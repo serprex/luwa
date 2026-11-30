@@ -8,12 +8,13 @@
 //   scripts/bench.js -n 5         best of 5
 //   scripts/bench.js --native     also time the host's lua
 //   scripts/bench.js --vs dir     also time luwa from another checkout, like a git archive of HEAD
+//   scripts/bench.js -j 8         run 8 benches at once (default 1), rows still print in order
 // Env vars reach luwa, so LUWA_NOJIT=1 scripts/bench.js times eval alone
 //   scripts/bench.js --wasi       run bench/lua.wasm with the args after it, relative paths are from the cwd
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import { run, pool } from "./pool.js";
 
 const here = fileURLToPath(import.meta.url);
 const root = path.join(path.dirname(here), "..");
@@ -40,10 +41,11 @@ if (argv[0] === "--wasi") {
 	const { instance } = await WebAssembly.instantiate(fs.readFileSync(reflua), wasi.getImportObject());
 	process.exitCode = wasi.start(instance);
 } else {
-	let runs = 3, native = false, vs = null;
+	let runs = 3, jobs = 1, native = false, vs = null;
 	const names = [];
 	for (let i = 0; i < argv.length; i++) {
 		if (argv[i] === "-n") runs = +argv[++i];
+		else if (argv[i] === "-j") jobs = +argv[++i];
 		else if (argv[i] === "--native") native = true;
 		else if (argv[i] === "--vs") vs = path.resolve(argv[++i]);
 		else names.push(argv[i]);
@@ -66,28 +68,29 @@ if (argv[0] === "--wasi") {
 	if (vs) engines.push(["vs", f => ["node", [path.join(vs, "main.js"), f]]]);
 
 	// Best wall time in seconds & the output of the last run
-	function time(cmd, args) {
+	async function time(cmd, args) {
 		let best = Infinity, out = "", ok = true;
 		for (let i = 0; i < runs; i++) {
-			const t0 = process.hrtime.bigint();
-			const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 600000 });
-			const dt = Number(process.hrtime.bigint() - t0) / 1e9;
-			best = Math.min(best, dt);
-			out = (r.stdout || "") + (r.stderr || "");
-			ok = r.status === 0;
+			const r = await run(cmd, args);
+			best = Math.min(best, r.t);
+			out = r.out;
+			ok = r.ok;
 		}
 		return { t: best, out: out.trim(), ok };
 	}
 
 	const head = ["bench", ...engines.map(e => e[0]), "luwa/ref"];
 	console.log(head.join("\t"));
-	for (const name of files) {
+	// One bench's row, its engines run one after another
+	async function row(name) {
 		const file = path.join(benchdir, name + ".lua");
-		const res = engines.map(([, mk]) => time(...mk(file)));
+		const res = [];
+		for (const [, mk] of engines) res.push(await time(...mk(file)));
 		const cols = res.map(r => r.ok ? r.t.toFixed(3) : "err");
 		const ratio = res[0].ok && res[1].ok ? (res[0].t / res[1].t).toFixed(2) + "x" : "-";
 		let note = "";
 		if (res[0].out !== res[1].out) note = `\toutput differs: luwa '${res[0].out.slice(0, 60)}' ref '${res[1].out.slice(0, 60)}'`;
-		console.log([name, ...cols, ratio].join("\t") + note);
+		return [name, ...cols, ratio].join("\t") + note;
 	}
+	await pool(files, jobs, row, line => console.log(line));
 }
