@@ -63,9 +63,16 @@ tbl:define{
 	{ M.ref(vals), mut = true, name = 'arr' },
 	{ M.refnull(tbl), mut = true, name = 'meta' },
 }
--- JIT'd code for a function: (base, locbase, pc, bc, consts, frees) -> 0 when it switched frames,
--- 1 when the main function returned, 2 when it ran out of budget
-local jitfty = M.functype({ i32, i32, i32, M.refnull(bytes), M.refnull(vals), M.refnull(vals) }, { i32 })
+-- JIT'd code for a function: (base, locbase, pc, bc, consts, frees, dargs, a1..aJITNARG) -> 0 when it switched frames,
+-- 1 when the main function returned, 2 when it ran out of budget, 3 when it can't start at pc,
+-- 4 when a direct call returned (results in frame.dres).
+-- dargs is -1, or for a direct call from JIT'd code (see vm.jitpieces' dcall) the arg count, the args being a1..
+local JITNARG, JITNRES = 6, 4
+local jitparams = { i32, i32, i32, M.refnull(bytes), M.refnull(vals), M.refnull(vals), i32 }
+for i = 1, JITNARG do
+	jitparams[#jitparams+1] = V
+end
+local jitfty = M.functype(jitparams, { i32 })
 -- Shared by a proto & its closures: how often it ran, & its JIT'd code once there is some
 local jitcell = M.struct({
 	{ i32, mut = true, name = 'hot' },
@@ -344,6 +351,8 @@ return {
 	tbl = tbl,
 	functy = functy,
 	jitfty = jitfty,
+	JITNARG = JITNARG,
+	JITNRES = JITNRES,
 	jitcell = jitcell,
 	newjitcell = newjitcell,
 	stack = stack,
