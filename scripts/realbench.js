@@ -9,16 +9,18 @@
 //   scripts/realbench.js -n 5         5 runs (default 3)
 //   scripts/realbench.js -x 2         twice the work
 //   scripts/realbench.js --no-native  skip native lua
-import { spawnSync } from "node:child_process";
+//   scripts/realbench.js -j 8         run 8 benches at once (default 1), rows still print in order
 import path from "node:path";
 import fs from "node:fs";
 import { root, priv, benches } from "./benches.js";
+import { run, pool } from "./pool.js";
 
 const argv = process.argv.slice(2);
-let runs = 3, scale = 1, native = true;
+let runs = 3, jobs = 1, scale = 1, native = true;
 const names = [];
 for (let i = 0; i < argv.length; i++) {
 	if (argv[i] === "-n") runs = +argv[++i];
+	else if (argv[i] === "-j") jobs = +argv[++i];
 	else if (argv[i] === "-x") scale = +argv[++i];
 	else if (argv[i] === "--no-native") native = false;
 	else names.push(argv[i]);
@@ -40,10 +42,11 @@ const fmt = t => t >= 10 ? t.toFixed(1) : t.toFixed(2);
 
 console.log(`| bench | ${engines.map(e => e[0]).join(" | ")} | luwa/ref |`);
 console.log(`|---|${engines.map(() => "---|").join("")}---|`);
-for (const [name, dir, mkargs, skip = []] of benches) {
-	if (names.length && !names.includes(name)) continue;
+const todo = benches.filter(([name, dir]) =>
+	(!names.length || names.includes(name)) && fs.existsSync(path.resolve(priv, dir)));
+// One bench's row
+async function row([name, dir, mkargs, skip = []]) {
 	const cwd = path.resolve(priv, dir);
-	if (!fs.existsSync(cwd)) continue;
 	const args = mkargs(scale).map(String);
 	const times = engines.map(() => []), outs = engines.map(() => ""), ok = engines.map(() => true);
 	for (let r = 0; r < runs; r++) {
@@ -52,11 +55,10 @@ for (const [name, dir, mkargs, skip = []] of benches) {
 			const e = (k + r) % engines.length;
 			if (skip.includes(engines[e][0])) continue;
 			const [cmd, cargs] = engines[e][1](args);
-			const t0 = process.hrtime.bigint();
-			const res = spawnSync(cmd, cargs, { cwd, encoding: "utf8", timeout: 600000, maxBuffer: 1 << 28 });
-			times[e].push(Number(process.hrtime.bigint() - t0) / 1e9);
-			outs[e] = clean((res.stdout || "") + (res.stderr || ""));
-			if (res.status !== 0) ok[e] = false;
+			const res = await run(cmd, cargs, { cwd });
+			times[e].push(res.t);
+			outs[e] = clean(res.out);
+			if (!res.ok) ok[e] = false;
 		}
 	}
 	const meds = times.map(median);
@@ -71,5 +73,6 @@ for (const [name, dir, mkargs, skip = []] of benches) {
 	const bad = engines.map((e, i) => i !== base && !skip.includes(e[0]) && outs[i] !== outs[base] ? e[0] : null)
 		.filter(Boolean);
 	const note = bad.length ? ` output differs: ${bad.join(", ")}` : "";
-	console.log(`| ${name} | ${cols.join(" | ")} | ${ratio}${note} |`);
+	return `| ${name} | ${cols.join(" | ")} | ${ratio}${note} |`;
 }
+await pool(todo, jobs, row, line => console.log(line));
