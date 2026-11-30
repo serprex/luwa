@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Times bench/*.lua in luwa & in the reference Lua built to wasm (scripts/mkreflua.sh), both on node.
+// Times bench/*.lua & bench/micro/*.lua in luwa & in the reference Lua built to wasm (scripts/mkreflua.sh), both on node.
 // Each run is a fresh node process, the best of -n runs is shown (default 3).
 // Outputs are compared, a mismatch is marked.
 //   scripts/bench.js              every bench
-//   scripts/bench.js fib loop     only these
+//   scripts/bench.js table micro/fib   only these
+//   scripts/bench.js micro        every bench in bench/micro
 //   scripts/bench.js -n 5         best of 5
 //   scripts/bench.js --native     also time the host's lua
+//   scripts/bench.js --vs dir     also time luwa from another checkout, like a git archive of HEAD
+// Env vars reach luwa, so LUWA_NOJIT=1 scripts/bench.js times eval alone
 //   scripts/bench.js --wasi       run bench/lua.wasm with the args after it, relative paths are from the cwd
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -37,15 +40,20 @@ if (argv[0] === "--wasi") {
 	const { instance } = await WebAssembly.instantiate(fs.readFileSync(reflua), wasi.getImportObject());
 	process.exitCode = wasi.start(instance);
 } else {
-	let runs = 3, native = false;
+	let runs = 3, native = false, vs = null;
 	const names = [];
 	for (let i = 0; i < argv.length; i++) {
 		if (argv[i] === "-n") runs = +argv[++i];
 		else if (argv[i] === "--native") native = true;
+		else if (argv[i] === "--vs") vs = path.resolve(argv[++i]);
 		else names.push(argv[i]);
 	}
-	const files = names.length ? names :
-		fs.readdirSync(benchdir).filter(f => f.endsWith(".lua")).map(f => f.slice(0, -4)).sort();
+	// the .lua files in dir, as names from bench/ without .lua
+	const list = dir => fs.readdirSync(path.join(benchdir, dir)).filter(f => f.endsWith(".lua"))
+		.map(f => path.join(dir, f.slice(0, -4))).sort();
+	const files = names.length ?
+		names.flatMap(n => fs.existsSync(path.join(benchdir, n)) ? list(n) : [n]) :
+		[...list(""), ...list("micro")];
 	if (!fs.existsSync(reflua)) {
 		console.error("bench/lua.wasm missing, run scripts/mkreflua.sh");
 		process.exit(1);
@@ -55,6 +63,7 @@ if (argv[0] === "--wasi") {
 		["ref", f => ["node", ["--no-warnings", here, "--wasi", f]]],
 	];
 	if (native) engines.push(["native", f => ["lua", [f]]]);
+	if (vs) engines.push(["vs", f => ["node", [path.join(vs, "main.js"), f]]]);
 
 	// Best wall time in seconds & the output of the last run
 	function time(cmd, args) {
