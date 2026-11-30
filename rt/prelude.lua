@@ -2381,7 +2381,6 @@ local function callerror(v)
 	local name, what = callname(list, off)
 	return error('attempt to call a ' .. _type(v) .. ' value' .. (name and ' (' .. what .. " '" .. name .. "')" or ''), 2)
 end
-_luwa.seterrfns(rterror, callerror, tbcunwind)
 
 -- Name of a global function, like C Lua's tracebacks find: 'print', 'string.rep'
 local function globalname(fn)
@@ -2398,6 +2397,95 @@ local function globalname(fn)
 		end
 	end
 end
+
+-- The args the wasm builtins that call argerror take, one letter each: s string (a number turns into one),
+-- i integer (a number string turns into a number, a float with an integer value into an integer),
+-- n number (a number string turns into a float), t table, T table or string, m nil or table, v anything but no arg.
+-- ? after a letter lets that arg be nil. Args past the letters stay as they are
+local argspecs = {
+	[_rawget] = 't', [rawset] = 't', [rawlen] = 'T', [_next] = 't', [_select] = 'i',
+	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?',
+	[debug_setmetatable] = 'vm', [math.log] = 'nn?', [math.atan] = 'nn?', [_type] = 'v',
+}
+for _, k in _next, { 'abs', 'ceil', 'floor', 'sin', 'cos', 'tan', 'asin', 'acos', 'exp' } do
+	argspecs[math[k]] = 'n'
+end
+for fn, spec in _next, argspecs do
+	local list = {}
+	for c, opt in string.gmatch(spec, '(%a)(%??)') do
+		list[#list+1] = { c, opt == '?' }
+	end
+	argspecs[fn] = list
+end
+local argexpect = { s = 'string', i = 'number', n = 'number', t = 'table', T = 'table or string', m = 'nil or table' }
+-- v as arg letter c wants it, or nil & what's wrong. none is when there's no such arg
+local function argconv(c, opt, v, none)
+	if none and c == 'v' and not opt then
+		return nil, 'value expected'
+	end
+	local ty = _type(v)
+	if c == 'v' or (opt or c == 'm') and v == nil then
+		return v
+	elseif c == 's' then
+		if ty == 'string' then
+			return v
+		elseif ty == 'number' then
+			return v .. ''
+		end
+	elseif c == 'i' or c == 'n' then
+		local x = ty == 'string' and _tonumber(v) or v
+		if math_type(x) == 'integer' then
+			return c == 'n' and ty == 'string' and x + 0.0 or x
+		elseif math_type(x) == 'float' then
+			if c == 'n' then
+				return x
+			end
+			local y = tointeger(x)
+			if y then
+				return y
+			end
+			return nil, 'number has no integer representation'
+		end
+	elseif ty == 'table' or c == 'T' and ty == 'string' then
+		return v
+	end
+	local mt = debug_getmetatable(v)
+	local tn = mt and _rawget(mt, '__name')
+	return nil, argexpect[c] .. ' expected, got ' .. (_type(tn) == 'string' and tn or ty)
+end
+-- Called by a builtin with its args when one is one it can't use (see frame.badargs & microbc's ArgErr).
+-- Converts them like C Lua does & calls the builtin again, or raises C Lua's error
+local function argerror(...)
+	local list, off = levels()
+	local fr = list[off + 1]
+	local fn = fr and fr.fn
+	local spec = argspecs[fn]
+	local n = _select('#', ...)
+	local args = { ... }
+	local changed = false
+	for i = 1, spec and #spec or 0 do
+		local v, msg = argconv(spec[i][1], spec[i][2], args[i], i > n)
+		if msg then
+			-- like luaL_argerror: a method's self isn't counted
+			local name, what = callname(list, off + 1)
+			local argn = i
+			if what == 'method' then
+				argn = i - 1
+				if argn == 0 then
+					return error("calling '" .. name .. "' on bad self (" .. msg .. ')', 3)
+				end
+			end
+			return error('bad argument #' .. argn .. " to '" .. (name or globalname(fn) or '?') .. "' (" .. msg .. ')', 3)
+		end
+		changed = changed or v ~= args[i] or math_type(v) ~= math_type(args[i])
+		args[i] = v
+	end
+	if not changed then
+		return error("bad argument to '" .. (globalname(fn) or '?') .. "'", 3)
+	end
+	return fn(table_unpack(args, 1, n))
+end
+_luwa.seterrfns(rterror, callerror, tbcunwind, argerror)
 
 -- How a traceback names list[i], like 5.5: call site name, main chunk, global name, then where it's defined
 local function funcdesc(list, i, info)

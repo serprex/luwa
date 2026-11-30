@@ -510,10 +510,64 @@ local StrCmp = mkMop('StrCmp', {
 	arg = {'str', 'str'},
 	out = 'i32',
 })
+-- Arg sizes it, see alloc.newtblsz
 mkMop('NewTbl', {
 	alloc = true,
+	arg = {'i32'},
 	out = 'tbl',
 })
+-- For the builtins below
+local Abs = mkMop('Abs', GenericUnOp)
+local Floor = mkMop('Floor', GenericUnOp)
+local Ceil = mkMop('Ceil', GenericUnOp)
+-- Is a float in the range of an int (false for NaN)
+local FltFitsInt = mkMop('FltFitsInt', {
+	arg = {'f64'},
+	out = 'i32',
+})
+local Wrap = mkMop('Wrap', {
+	arg = {'i64'},
+	out = 'i32',
+})
+-- Byte i of a string, from 0
+local StrByte = mkMop('StrByte', {
+	arg = {'str', 'i32'},
+	out = 'i32',
+})
+-- t[i] without metamethods. Nothing in an op changes tables before it reads, so it's pure
+local TblGetI = mkMop('TblGetI', {
+	arg = {'tbl', 'i64'},
+	out = 'obj',
+})
+-- Vararg i of this frame, from 0. i has to be below VargCount
+local VargGet = mkMop('VargGet', {
+	arg = {'i32'},
+	out = 'obj',
+})
+-- JIT only, for builtins inlined at a call (see microbc's builtins & vm.jitpieces' dcall):
+-- In(i) is the call's arg i from 1, SetOut(i, v) sets its result i,
+-- Bail leaves the inlined code for a normal call to the builtin
+local In = mkMop('In', {
+	arg = {'atom'},
+	out = 'obj',
+})
+mkMop('SetOut', {
+	stmt = true,
+	arg = {'atom', 'obj'},
+})
+mkMop('Bail', {
+	exit = true,
+})
+-- ArgErr(args...): a builtin got an arg it can't use. Calls the prelude's argfn with the args,
+-- its 1 result is pushed when it returns (see frame.argfn). Raises 'invalid operation' before argfn is set.
+-- Leaves the op, so it has to come last
+mkMop('ArgErr', function(args)
+	local arg = {}
+	for i=1,#args do
+		arg[i] = 'obj'
+	end
+	return { arg = #args > 0 and arg or nil, exit = true, argfx = true }
+end)
 
 -- JIT only, for the typed ops in tops: pop & push a number kept as an i64 or f64 instead of an object,
 -- read & write a local kept that way, & a const known to be one
@@ -865,7 +919,8 @@ for _, t in ipairs{ I, F } do
 	top(bc.Neg, { t }, function(b) b:PushN(Negate(b:PopN(t))) end)
 end
 
-op(bc.TblNew, function(b) b:Push(b:NewTbl()) end)
+-- Arg is the constructor's size, na | nh << 16
+op(bc.TblNew, function(b) b:Push(b:NewTbl(Arg(0))) end)
 -- Table stays on the stack, constructors keep adding to it
 op(bc.TblAdd, function(b)
 	local v = b:Pop()
@@ -873,6 +928,12 @@ op(bc.TblAdd, function(b)
 	-- always the table from TblNew
 	local t = As(b:Peek(), 'tbl')
 	b:TblSet(t, k, v)
+end)
+-- name = v in a constructor: the key is a const
+op(bc.TblAddK, function(b)
+	local v = b:Pop()
+	local t = As(b:Peek(), 'tbl')
+	b:TblSet(t, LoadConst(Arg(0)), v)
 end)
 op(bc.TblSet, function(b)
 	local k = b:Pop()
@@ -1226,10 +1287,251 @@ top(bc.Idx, { I }, function(b)
 		function(b) b:Push(v) end)
 end)
 
+-- Builtins written in microcode: the common case of each, inlined by the JIT where a call is guessed to call it
+-- (see jit.lua's guess & vm.jitpieces' dcall). Without op the wasm builtin (std.lua) does the rest.
+-- With op the builtin's bytecode is that op then Return (see rt.lua), its args are its params, or with vparam
+-- its 1 arg is a vararg. Where inlined code bails, the op calls the prelude's argfn instead (ArgErr).
+-- body(b, A) ends each branch with A.ret(b, results) or A.bail(b), which makes the normal call instead.
+-- A.arg(i) is arg i from 0, nil past the args, A.argc how many args, A.retc how many results the call keeps.
+-- inline lists the arg counts a Call op can have to get the builtin inlined.
+-- varg: inlined at a CallVarg op with 1 fixed arg, A.nvarg & A.varg(i) read the caller's varargs.
+--   Also at a ReturnCallVarg, where A.exact says the results it gives have to be all of them.
+-- name is the builtin's name in rt.lua & sys.lua
+local builtins = {}
+local function builtin(name, def)
+	def.name = name
+	builtins[#builtins+1] = def
+end
+
+-- Is s the string "#"
+local function IsHash(s)
+	return Select(Eq(LoadStrLen(s), Int(1)), Eq(StrByte(s, Int(0)), Int(string.byte('#'))), Int(0))
+end
+
+builtin('type', {
+	op = bc.BType,
+	vparam = true,
+	inline = { 1 },
+	body = function(b, A)
+		local v = A.arg(0)
+		local function is(name)
+			return function(b) A.ret(b, { Str(name) }) end
+		end
+		b:Typeck({v}, {
+			{types.int, is('number')},
+			{types.float, is('number')},
+			{types.str, is('string')},
+			{types.tbl, is('table')},
+			{types.functy, is('function')},
+			{types.single, function(b)
+				b:If(ObjMetalessEq(v, Nil()), is('nil'), is('boolean'))
+			end},
+			{types.vec, is('userdata')},
+			{types.buf, is('userdata')},
+		}, is('thread'))
+	end,
+})
+builtin('math_type', {
+	op = bc.BMathType,
+	params = 1,
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.int, function(b) A.ret(b, { Str('integer') }) end},
+			{types.float, function(b) A.ret(b, { Str('float') }) end},
+		}, function(b) A.ret(b, { Nil() }) end)
+	end,
+})
+builtin('rawequal', {
+	op = bc.BRawequal,
+	params = 2,
+	inline = { 2 },
+	body = function(b, A)
+		A.ret(b, { Select(ObjMetalessEq(A.arg(0), A.arg(1)), True(), False()) })
+	end,
+})
+builtin('rawlen', {
+	op = bc.BRawlen,
+	params = 1,
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.str, function(b, s) A.ret(b, { b:IntObjFromInt(LoadStrLen(s)) }) end},
+			{types.tbl, function(b, t) A.ret(b, { b:IntObjFromInt(b:LoadTblLen(t)) }) end},
+		}, A.bail)
+	end,
+})
+builtin('rawget', {
+	op = bc.BRawget,
+	params = 2,
+	inline = { 2 },
+	body = function(b, A)
+		local k = A.arg(1)
+		b:Typeck({A.arg(0)}, {
+			{types.tbl, function(b, t) A.ret(b, { b:TblGet(t, k) }) end},
+		}, A.bail)
+	end,
+})
+builtin('math_abs', {
+	op = bc.BMathAbs,
+	params = 1,
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.int, function(b, i)
+				local x = LoadInt(i)
+				A.ret(b, { b:IntObjFromInt64(Select(Lt(x, Int64(0)), Negate(x), x)) })
+			end},
+			{types.float, function(b, x) A.ret(b, { b:FltObjFromFlt(Abs(LoadFlt(x))) }) end},
+		}, A.bail)
+	end,
+})
+-- floor & ceil: an int stays as it is, a float rounds to an int when it fits, else stays a float
+local function round(fn)
+	return function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.int, function(b, i) A.ret(b, { i }) end},
+			{types.float, function(b, x)
+				local r = fn(LoadFlt(x))
+				b:If(FltFitsInt(r),
+					function(b) A.ret(b, { b:IntObjFromInt64(Flt64Int(r)) }) end,
+					function(b) A.ret(b, { b:FltObjFromFlt(r) }) end)
+			end},
+		}, A.bail)
+	end
+end
+builtin('math_floor', { op = bc.BMathFloor, params = 1, inline = { 1 }, body = round(Floor) })
+builtin('math_ceil', { op = bc.BMathCeil, params = 1, inline = { 1 }, body = round(Ceil) })
+-- string.byte(s) & string.byte(s, i): one byte, i in 1..#s
+builtin('string_byte', {
+	inline = { 1, 2 },
+	body = function(b, A)
+		local function byte(b, s, i)
+			b:If(And(Le(Int(1), i), Le(i, LoadStrLen(s))),
+				function(b) A.ret(b, { b:IntObjFromInt(StrByte(s, Sub(i, Int(1)))) }) end,
+				A.bail)
+		end
+		if A.argc == 1 then
+			b:Typeck({A.arg(0)}, {
+				{types.str, function(b, s) byte(b, s, Int(1)) end},
+			}, A.bail)
+			return
+		end
+		b:Typeck({A.arg(0), A.arg(1)}, {
+			{types.str, types.int, function(b, s, i)
+				local x = LoadInt(i)
+				b:If(And(Le(Int64(1), x), Le(x, Int64(0x7fffffff))),
+					function(b) byte(b, s, Wrap(x)) end,
+					A.bail)
+			end},
+		}, A.bail)
+	end,
+})
+-- table.unpack(t): t[1..#t], # being the raw length
+builtin('table_unpack', {
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.tbl, function(b, t)
+				local n = b:LoadTblLen(t)
+				local res = {}
+				for r = 1, A.retc do
+					res[r] = Select(Le(Int(r), n), TblGetI(t, Int64(r)), Nil())
+				end
+				A.ret(b, res)
+			end},
+		}, A.bail)
+	end,
+})
+-- select('#', ...) & select(i, ...) for i from 1
+builtin('select', {
+	varg = true,
+	body = function(b, A)
+		local n = A.arg(0)
+		local nv = A.nvarg
+		b:Typeck({n}, {
+			{types.str, function(b, s)
+				b:If(IsHash(s), function(b) A.ret(b, { b:IntObjFromInt(nv) }) end, A.bail)
+			end},
+			{types.int, function(b, i)
+				-- how many results isn't known
+				if A.exact then
+					A.bail(b)
+					return
+				end
+				local x = LoadInt(i)
+				b:If(And(Le(Int64(1), x), Le(x, Int64(0x7fffffff))), function(b)
+					local i0 = Sub(Wrap(x), Int(1))
+					local res = {}
+					for r = 1, A.retc do
+						local at = Add(i0, Int(r - 1))
+						res[r] = Select(Lt(at, nv), A.varg(at), Nil())
+					end
+					A.ret(b, res)
+				end, A.bail)
+			end},
+		}, A.bail)
+	end,
+})
+
+-- The builtins with an op: args read once at the start, the 1 result pushed, a bad arg goes to ArgErr.
+-- The JIT reads params by an index in the bytecode, so the op has a 4 byte arg of 0, where its params start
+for _, bi in ipairs(builtins) do
+	if bi.op then
+		op(bi.op, function(b)
+			local args = {}
+			for i = 1, bi.params or 0 do
+				args[i] = b:LoadParam(i == 1 and Arg(0) or Add(Arg(0), Int(i - 1)))
+			end
+			local A = {
+				argc = bi.params,
+				retc = 1,
+				arg = function(i) return args[i + 1] or Nil() end,
+				ret = function(b, res) b:Push(res[1] or Nil()) end,
+				bail = function(b) b:ArgErr(table.unpack(args)) end,
+			}
+			if not bi.vparam then
+				bi.body(b, A)
+				return
+			end
+			-- no arg at all is an error, unlike nil
+			A.arg = function() return VargGet(Int(0)) end
+			b:If(Eq(b:VargCount(), Int(0)), function(b) b:ArgErr() end, function(b) bi.body(b, A) end)
+		end)
+	end
+end
+
+-- The microcode of builtin bi inlined at a call of argc args keeping retc results, or with varg at a CallVarg.
+-- With exact it has to give exactly retc results, else it bails (for a tail call, which returns them all).
+-- Gives the block & its error, if any
+local function inline(bi, argc, retc, varg, exact)
+	return mkblock(function(b)
+		local A = {
+			argc = not varg and argc or nil,
+			retc = retc,
+			exact = exact,
+			arg = function(i) return i < argc and In(i + 1) or Nil() end,
+			ret = function(b, res)
+				for r = 1, retc do
+					b:SetOut(r, res[r] or Nil())
+				end
+			end,
+			bail = function(b) b:Bail() end,
+		}
+		if varg then
+			A.nvarg = b:VargCount()
+			A.varg = VargGet
+		end
+		bi.body(b, A)
+	end)
+end
+
 return {
 	mops = mops,
 	ops = ops,
 	tops = tops,
 	broken = broken,
 	walk = walk,
+	builtins = builtins,
+	inline = inline,
 }
