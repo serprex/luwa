@@ -12,6 +12,7 @@ local tmppush, extendtmp, stacklen, scopy = stack.tmppush, stack.extendtmp, stac
 
 local _table = require '_table'
 local _obj = require 'obj'
+local _string = require '_string'
 
 local util = require 'util'
 local toint, inti64 = util.toint, util.inti64
@@ -642,18 +643,12 @@ local std_string_char = func(function(f)
 	f:call(tmppush)
 end)
 
--- The 256 one byte strings, made & interned at start (see env's genesis).
--- string.sub returns these, so comparing one to a constant is a ref compare
-local onebyte = M.global(M.refnull(vals), true)
-
 -- string.sub(s, i=1, j=-1): bytes s[i..j]. Negative i, j count from the end
 local std_string_sub = func(function(f)
 	local len, i, j = f:locals(i32, 3)
-	local b, nb = f:locals(R.bytes, 2)
 
 	strparam(f, 0)
 	f:structget(str, 'bytes')
-	f:tee(b)
 	f:arraylen()
 	f:store(len)
 
@@ -704,52 +699,10 @@ local std_string_sub = func(function(f)
 		f:load(len)
 		f:store(j)
 	end)
-	-- empty when i > j: copy 0 bytes from the start
+	strparam(f, 0)
 	f:load(i)
 	f:load(j)
-	f:gts()
-	f:iff(function()
-		f:i32(1)
-		f:store(i)
-		f:i32(0)
-		f:store(j)
-	end)
-	-- one byte: the shared string for it
-	f:load(i)
-	f:load(j)
-	f:eq()
-	f:iff(function()
-		f:loadg(onebyte)
-		f:load(b)
-		f:load(i)
-		f:i32(1)
-		f:sub()
-		f:arrayget(bytes, false)
-		f:arrayget(vals)
-		f:call(tmppush)
-		f:ret()
-	end)
-
-	f:load(j)
-	f:load(i)
-	f:sub()
-	f:i32(1)
-	f:add()
-	f:arraynewdefault(bytes)
-	f:tee(nb)
-	f:i32(0)
-	f:load(b)
-	f:load(i)
-	f:i32(1)
-	f:sub()
-	f:load(j)
-	f:load(i)
-	f:sub()
-	f:i32(1)
-	f:add()
-	f:arraycopy(bytes, bytes)
-	f:load(nb)
-	f:call(alloc.strfrombytes)
+	f:call(_string.substr)
 	f:call(tmppush)
 end)
 
@@ -1181,7 +1134,6 @@ return {
 	string_byte = std_string_byte,
 	string_char = std_string_char,
 	string_sub = std_string_sub,
-	onebyte = onebyte,
 	reinterp = std_reinterp,
 	table_unpack = std_table_unpack,
 	host = std_host,

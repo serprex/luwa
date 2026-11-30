@@ -97,14 +97,14 @@ local RET = string.char(bc.Return)
 -- A builtin written in microcode (microbc's builtins): its op, with 0 for where its params start
 local function MC(op) return string.char(op, 0, 0, 0, 0) end
 
--- Every one byte string, for string.sub (see std's onebyte)
+-- Every one byte string, for string.sub (see _string's onebyte)
 for b = 0, 255 do
 	addString(string.char(b))
 end
 
 local Version = 'Luwa ' .. io.open('package.json'):read('a'):gmatch('"version": "([%d.]*)"')()
 
-addStatics('float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file', 'closed file',
+addStatics('', 'float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file', 'closed file',
 	'nil', 'number', 'string', 'boolean', 'table', 'function', 'thread', 'userdata',
 	'b', 't', 'bt', 'n', 'a', 'l', 'L', 'r', 'w', 'r+', 'w+', 'a+',
 	'set', 'cur', 'end', 'no', 'full', 'line', 'exit', 'signal',
@@ -133,8 +133,9 @@ addStatics('float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file',
 	'vec_new', 'random', 'objid', 'sub', 'reinterp', 'host', 'unpack',
 	'fn_new', 'fn_set_localc', 'fn_set_paramc', 'fn_set_isdotdotdot',
 	'fn_set_bc', 'fn_set_frees', 'fn_set_consts', 'fn_set_info', 'fn_info', 'frame', 'seterrfns', 'upvalid', 'upval', 'fdepth', 'slot',
-	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain',
-	{'error', 2, false, SYS'error'},
+	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find')
+-- builtins, then the prelude's functions. A 2nd call, as Lua's limit of 255 registers counts each arg
+addStatics({'error', 2, false, SYS'error'},
 	{'next', 2, false, SYS'next' .. RET},
 	{'pcall', 1, true, SYS'pcall' .. RET},
 	{'xpcall', 2, true, SYS'xpcall' .. RET},
@@ -198,6 +199,9 @@ addStatics('float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file',
 	{'_fltdigits', 2, false, SYS'_fltdigits' .. RET},
 	{'_fmtint', 3, false, SYS'_fmtint' .. RET},
 	{'_findplain', 3, false, SYS'_findplain' .. RET},
+	{'_tbclist', 1, false, SYS'_tbclist' .. RET},
+	{'_gsub', 4, false, SYS'_gsub' .. RET},
+	{'_find', 4, false, SYS'_find' .. RET},
 	(BOOTRT or doboot)())
 
 local blobdata = M.passivedata(blob)

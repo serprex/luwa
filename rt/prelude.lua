@@ -293,11 +293,15 @@ end
 getmetatable = _getmetatable
 
 function setmetatable(table, metatable)
-	_assert(_type(table) == 'table')
-	_assert(metatable == nil or _type(metatable) == 'table')
+	if _type(table) ~= 'table' then
+		_error("bad argument #1 to 'setmetatable' (table expected, got " .. _type(table) .. ")")
+	end
+	if metatable ~= nil and _type(metatable) ~= 'table' then
+		_error("bad argument #2 to 'setmetatable' (nil or table expected, got " .. _type(metatable) .. ")")
+	end
 	local mt = debug_getmetatable(table)
-	if mt then
-		_assert(not _rawget(mt, '__metatable'), 'cannot change a protected metatable')
+	if mt and _rawget(mt, '__metatable') then
+		_error('cannot change a protected metatable')
 	end
 	return debug_setmetatable(table, metatable)
 end
@@ -592,7 +596,9 @@ function math.random(...)
 	else
 		_error("wrong number of arguments")
 	end
-	_assert(low <= up, "bad argument #1 to 'random' (interval is empty)")
+	if low > up then
+		_error("bad argument #1 to 'random' (interval is empty)")
+	end
 	return project(rv, up - low) + low
 end
 function math.randomseed(...)
@@ -623,7 +629,9 @@ function math.ult(m, n)
 end
 
 function string:len()
-	_assert(_type(self) == "string", "bad argument #1 to 'len' (string expected)")
+	if _type(self) ~= "string" then
+		_error("bad argument #1 to 'len' (string expected)")
+	end
 	return #self
 end
 -- Fallback when a string won't convert: try y's metamethod
@@ -784,7 +792,7 @@ end
 -- Lua patterns. The matcher is in wasm (rt/stdstr.lua), a port of lstrlib.c's.
 -- wmatch(s, p, si, pi, anchor, lastmatch) gives start, end (just past the match) & capture count,
 -- start 0 when there's no match, -code for an error. The captures of the last match stay in wasm
-local wmatch, wcapture, wcaptures = _luwa.match, _luwa.capture, _luwa.captures
+local wmatch, wcapture, wcaptures, wgsub, wfind = _luwa.match, _luwa.capture, _luwa.captures, _luwa.gsub, _luwa.find
 local matcherrs = {
 	"malformed pattern (ends with '%')",
 	"malformed pattern (missing ']')",
@@ -793,6 +801,8 @@ local matcherrs = {
 	'invalid pattern capture',
 	'too many captures',
 	'pattern too complex',
+	"invalid use of '%' in replacement string",
+	'unfinished capture',
 }
 local function matcherr(code)
 	code = -code
@@ -829,65 +839,87 @@ local function getcaptures(level, s, e, whole)
 	return checkcaps(wcaptures())
 end
 
--- any of ^$*+?.([%- in p
-local function hasspecials(p)
-	for i = 1, #p do
-		local c = string_byte(p, i)
-		if c == 94 or c == 36 or c == 42 or c == 43 or c == 63 or c == 46 or
-			c == 40 or c == 91 or c == 37 or c == 45 then
-			return true
-		end
-	end
-	return false
-end
 local findplain = _luwa.findplain
+local tconcat = _luwa.concat
+-- Where p first matches s from init: start, end (just past the match) & capture count, or nil.
+-- A plain find has no captures
 local function strfind(s, p, init, plain, find)
-	_assert(_type(s) == 'string' or _type(s) == 'number', "bad argument #1 (string expected)")
-	_assert(_type(p) == 'string' or _type(p) == 'number', "bad argument #2 (string expected)")
-	s = s .. ''
-	p = p .. ''
+	if _type(s) ~= 'string' then
+		if _type(s) ~= 'number' then
+			_error("bad argument #1 (string expected)")
+		end
+		s = s .. ''
+	end
+	if _type(p) ~= 'string' then
+		if _type(p) ~= 'number' then
+			_error("bad argument #2 (string expected)")
+		end
+		p = p .. ''
+	end
 	local slen = #s
-	init = posrelat(init or 1, slen)
+	if init == nil then
+		init = 1
+	else
+		init = posrelat(init, slen)
+	end
 	if init < 1 then
 		init = 1
 	elseif init > slen + 1 then
 		return nil
 	end
-	if find and (plain or not hasspecials(p)) then
-		local i = findplain(s, p, init)
-		if i == 0 then
-			return nil
-		end
-		return i, i + #p - 1
-	end
-	local pstart, anchor = 1, 0
-	if string_byte(p, 1) == 94 then
-		pstart, anchor = 2, 1
-	end
-	local s1, e, level = wmatch(s, p, init, pstart, anchor, 0)
+	local s1, e, level = wfind(s, p, init, not find and -1 or plain and 1 or 0)
 	if s1 <= 0 then
 		if s1 < 0 then
 			matcherr(s1)
 		end
 		return nil
 	end
-	if find then
-		return s1, e - 1, getcaptures(level, s1, e, false)
-	end
-	return getcaptures(level, s1, e, true)
+	return s1, e, level
 end
+-- These take 1 or 2 captures into locals, rather than return the call of something giving them all:
+-- calls with a fixed number of results stay direct calls in JIT'd code
 function string.find(s, p, init, plain)
-	return strfind(s, p, init, plain, true)
+	local s1, e, level = strfind(s, p, init, plain, true)
+	if not s1 then
+		return nil
+	elseif level == 0 then
+		return s1, e - 1
+	elseif level == 1 then
+		local c = wcaptures()
+		if c == false then
+			_error('unfinished capture')
+		end
+		return s1, e - 1, c
+	end
+	return s1, e - 1, checkcaps(wcaptures())
 end
 function string.match(s, p, init)
-	return strfind(s, p, init, false, false)
+	local s1, e, level = strfind(s, p, init, false, false)
+	if not s1 then
+		return nil
+	elseif level == 0 then
+		return (wcapture(1, s1, e))
+	elseif level <= 2 then
+		local a, b = wcaptures()
+		if a == false then
+			_error('unfinished capture')
+		end
+		if level == 1 then
+			return a
+		end
+		return a, b
+	end
+	return checkcaps(wcaptures())
 end
 function string.gmatch(s, p, init)
 	s = s .. ''
 	p = p .. ''
-	local pos = posrelat(init or 1, #s)
-	if pos < 1 then
-		pos = 1
+	local pos = 1
+	if init ~= nil then
+		pos = posrelat(init, #s)
+		if pos < 1 then
+			pos = 1
+		end
 	end
 	local lastmatch = 0
 	return function()
@@ -903,27 +935,86 @@ function string.gmatch(s, p, init)
 		end
 		pos = e
 		lastmatch = e
-		return getcaptures(level, s1, e, true)
+		if level == 0 then
+			return (wcapture(1, s1, e))
+		elseif level <= 2 then
+			local a, b = wcaptures()
+			if a == false then
+				_error('unfinished capture')
+			end
+			if level == 1 then
+				return a
+			end
+			return a, b
+		end
+		return checkcaps(wcaptures())
 	end
 end
-function string.gsub(s, p, repl, maxn)
-	if _type(s) ~= 'string' then
-		s = s .. ''
+-- repl's parts for gsub: strings to copy & capture numbers, 0 for the whole match.
+-- false when repl has a bad %, which is an error only once something matches
+local function replparts(repl)
+	local parts, n, i, rl = {}, 0, 1, #repl
+	while i <= rl do
+		local c = string_byte(repl, i)
+		n = n + 1
+		if c == 37 then
+			i = i + 1
+			local d = string_byte(repl, i)
+			if d == 37 then
+				parts[n] = '%'
+			elseif d and d >= 48 and d <= 57 then
+				parts[n] = d - 48
+			else
+				return false
+			end
+		else
+			-- copy up to the next %
+			local j = i
+			while j < rl and string_byte(repl, j + 1) ~= 37 do
+				j = j + 1
+			end
+			parts[n] = string_sub(repl, i, j)
+			i = j
+		end
+		i = i + 1
 	end
+	return parts, n
+end
+function string.gsub(s, p, repl, maxn)
+	s = s .. ''
 	p = p .. ''
 	local rty = _type(repl)
 	if rty == 'number' then
 		repl = repl .. ''
 		rty = 'string'
 	end
-	_assert(rty == 'string' or rty == 'table' or rty == 'function',
-		"bad argument #3 to 'gsub' (string/function/table expected, got " .. rty .. ")")
+	if rty ~= 'string' and rty ~= 'table' and rty ~= 'function' then
+		_error("bad argument #3 to 'gsub' (string/function/table expected, got " .. rty .. ")")
+	end
+	-- a string repl is done in wasm, unless it gives false
+	if rty == 'string' and (maxn == nil or math_type(maxn) == 'integer') then
+		local mx = #s + 1
+		if maxn ~= nil and maxn < mx then
+			mx = maxn < 0 and 0 or maxn
+		end
+		local r, n = wgsub(s, p, repl, mx)
+		if n then
+			return r, n
+		elseif r then
+			matcherr(r)
+		end
+	end
 	maxn = maxn or #s + 1
 	local pstart, anchor = 1, 0
 	if string_byte(p, 1) == 94 then
 		pstart, anchor = 2, 1
 	end
-	local out = {}
+	-- a string repl with a % is split into parts once
+	local rparts, rn
+	if rty == 'string' and findplain(repl, '%', 1) ~= 0 then
+		rparts, rn = replparts(repl)
+	end
+	local out, on = {}, 0
 	local from, copyfrom, n, lastmatch = 1, 1, 0, 0
 	local changed = false
 	while n < maxn do
@@ -935,56 +1026,54 @@ function string.gsub(s, p, repl, maxn)
 			break
 		end
 		n = n + 1
-		out[#out + 1] = string_sub(s, copyfrom, s1 - 1)
-		local v
+		if copyfrom < s1 then
+			on = on + 1
+			out[on] = string_sub(s, copyfrom, s1 - 1)
+		end
 		if rty == 'string' then
-			-- %0-9 & %% in repl
-			local parts, i, rl = {}, 1, #repl
-			while i <= rl do
-				local c = string_byte(repl, i)
-				if c == 37 then
-					i = i + 1
-					local d = string_byte(repl, i)
-					if d == 37 then
-						parts[#parts + 1] = '%'
-					elseif d and d >= 48 and d <= 57 then
-						if d == 48 then
-							parts[#parts + 1] = string_sub(s, s1, e - 1)
-						else
-							local cap = getcapture(d - 48, s1, e)
-							parts[#parts + 1] = _type(cap) == 'number' and cap .. '' or cap
-						end
-					else
-						_error("invalid use of '%' in replacement string")
-					end
-				else
-					-- copy up to the next %
-					local j = i
-					while j < rl and string_byte(repl, j + 1) ~= 37 do
-						j = j + 1
-					end
-					parts[#parts + 1] = string_sub(repl, i, j)
-					i = j
-				end
-				i = i + 1
-			end
-			v = table.concat(parts)
-		elseif rty == 'table' then
-			v = repl[getcapture(1, s1, e)]
-		else
-			v = repl(getcaptures(level, s1, e, true))
-		end
-		if not v then
-			v = string_sub(s, s1, e - 1)
-		else
 			changed = true
+			if rparts == nil then
+				on = on + 1
+				out[on] = repl
+			elseif rparts == false then
+				_error("invalid use of '%' in replacement string")
+			else
+				for k = 1, rn do
+					local v = rparts[k]
+					if _type(v) == 'number' then
+						if v == 0 then
+							v = string_sub(s, s1, e - 1)
+						else
+							v = getcapture(v, s1, e)
+							if _type(v) == 'number' then
+								v = v .. ''
+							end
+						end
+					end
+					on = on + 1
+					out[on] = v
+				end
+			end
+		else
+			local v
+			if rty == 'table' then
+				v = repl[getcapture(1, s1, e)]
+			else
+				v = repl(getcaptures(level, s1, e, true))
+			end
+			if not v then
+				v = string_sub(s, s1, e - 1)
+			else
+				changed = true
+			end
+			if _type(v) == 'number' then
+				v = v .. ''
+			elseif _type(v) ~= 'string' then
+				_error('invalid replacement value (a ' .. _type(v) .. ')')
+			end
+			on = on + 1
+			out[on] = v
 		end
-		if _type(v) == 'number' then
-			v = v .. ''
-		elseif _type(v) ~= 'string' then
-			_error('invalid replacement value (a ' .. _type(v) .. ')')
-		end
-		out[#out + 1] = v
 		from = e
 		copyfrom = e
 		lastmatch = e
@@ -995,8 +1084,13 @@ function string.gsub(s, p, repl, maxn)
 	if not changed then
 		return s, n
 	end
-	out[#out + 1] = string_sub(s, copyfrom)
-	return table.concat(out), n
+	on = on + 1
+	out[on] = string_sub(s, copyfrom)
+	local r = tconcat(out, '', 1, on)
+	if not r then
+		_error('not enough memory')
+	end
+	return r, n
 end
 
 -- %q of a string: escapes ", \, newline & control chars, like lstrlib.c
@@ -1312,7 +1406,7 @@ function string.format(...)
 	local argc = _select('#', ...)
 	local fmt = ...
 	fmt = checkstr(fmt, 1, 'format', argc)
-	local out = {}
+	local out, on = {}, 0
 	local argi = 1
 	local i, n = 1, #fmt
 	while i <= n do
@@ -1321,14 +1415,16 @@ function string.format(...)
 			j = j + 1
 		end
 		if j > i then
-			out[#out + 1] = string_sub(fmt, i, j - 1)
+			on = on + 1
+			out[on] = string_sub(fmt, i, j - 1)
 		end
 		if j > n then
 			break
 		end
 		local k = j + 1
 		if string_byte(fmt, k) == 37 then
-			out[#out + 1] = '%'
+			on = on + 1
+			out[on] = '%'
 			i = k + 1
 		else
 			argi = argi + 1
@@ -1347,17 +1443,21 @@ function string.format(...)
 			local plain = k == j + 1
 			local arg = _select(argi, ...)
 			if conv == 100 and plain then
-				out[#out + 1] = checkint(arg, argi, 'format', argc) .. ''
+				on = on + 1
+				out[on] = checkint(arg, argi, 'format', argc) .. ''
 			elseif conv == 115 and plain then
-				out[#out + 1] = _tostring(arg)
+				on = on + 1
+				out[on] = _tostring(arg)
 			elseif conv == 99 then -- c, as a raw byte
 				local fl, w = checkformat(fmt, j, k, FL_C, false)
 				local v = checkint(arg, argi, 'format', argc)
-				out[#out + 1] = padw(fl, w, string_char(v & 255))
+				on = on + 1
+				out[on] = padw(fl, w, string_char(v & 255))
 			elseif conv == 100 or conv == 105 or conv == 117 or conv == 111 or conv == 120 or conv == 88 then
 				local v = checkint(arg, argi, 'format', argc)
 				local fl, w, p = checkformat(fmt, j, k, (conv == 100 or conv == 105) and FL_I or conv == 117 and FL_U or FL_X, true)
-				out[#out + 1] = fmtintspec(conv, v, fl, w, p)
+				on = on + 1
+				out[on] = fmtintspec(conv, v, fl, w, p)
 			elseif conv == 97 or conv == 65 or conv == 101 or conv == 69 or conv == 102 or conv == 103 or conv == 71 then
 				-- C checks %a's spec before its argument, the others after
 				local fl, w, p
@@ -1373,14 +1473,17 @@ function string.format(...)
 					fl, w, p = checkformat(fmt, j, k, FL_F, true)
 				end
 				-- * 1.0 keeps -0.0
-				out[#out + 1] = fmtfltspec(conv, v * 1.0, fl, w, p)
+				on = on + 1
+				out[on] = fmtfltspec(conv, v * 1.0, fl, w, p)
 			elseif conv == 112 then -- p
 				local fl, w = checkformat(fmt, j, k, FL_C, false)
 				local ty = _type(arg)
 				if ty == 'table' or ty == 'function' or ty == 'thread' or ty == 'string' then
-					out[#out + 1] = padw(fl, w, hexid(arg))
+					on = on + 1
+					out[on] = padw(fl, w, hexid(arg))
 				else
-					out[#out + 1] = padw(fl, w, '(null)')
+					on = on + 1
+					out[on] = padw(fl, w, '(null)')
 				end
 			elseif conv == 113 then -- q
 				if not plain then
@@ -1388,21 +1491,28 @@ function string.format(...)
 				end
 				local ty = math_type(arg)
 				if _type(arg) == 'string' then
-					out[#out + 1] = quotestr(arg)
+					on = on + 1
+					out[on] = quotestr(arg)
 				elseif ty == 'integer' then
-					out[#out + 1] = arg == math.mininteger and '0x8000000000000000' or arg .. ''
+					on = on + 1
+					out[on] = arg == math.mininteger and '0x8000000000000000' or arg .. ''
 				elseif ty == 'float' then
 					if arg ~= arg then
-						out[#out + 1] = '(0/0)'
+						on = on + 1
+						out[on] = '(0/0)'
 					elseif arg == 1/0 then
-						out[#out + 1] = '1e9999'
+						on = on + 1
+						out[on] = '1e9999'
 					elseif arg == -1/0 then
-						out[#out + 1] = '-1e9999'
+						on = on + 1
+						out[on] = '-1e9999'
 					else
-						out[#out + 1] = (reinterp(arg) < 0 and '-' or '') .. fmthex(arg < 0 and -arg or arg)
+						on = on + 1
+						out[on] = (reinterp(arg) < 0 and '-' or '') .. fmthex(arg < 0 and -arg or arg)
 					end
 				elseif arg == nil or arg == true or arg == false then
-					out[#out + 1] = _tostring(arg)
+					on = on + 1
+					out[on] = _tostring(arg)
 				else
 					_error("bad argument #" .. argi .. " to 'format' (value has no literal form)")
 				end
@@ -1416,14 +1526,22 @@ function string.format(...)
 				if p then
 					v = string_sub(v, 1, p)
 				end
-				out[#out + 1] = padw(fl, w, v)
+				on = on + 1
+				out[on] = padw(fl, w, v)
 			else
 				_error("invalid conversion '" .. string_sub(fmt, j, k) .. "' to 'format'")
 			end
 			i = k + 1
 		end
 	end
-	return table.concat(out)
+	if on == 0 then
+		return ''
+	end
+	local r = tconcat(out, '', 1, on)
+	if not r then
+		_error('not enough memory')
+	end
+	return r
 end
 
 -- utf8, like lutf8lib.c. Strict unless lax: no surrogates or values past 10FFFF.
@@ -1638,7 +1756,6 @@ local function concatrange(t, sep, i, j)
 	local m = i + (j - i) // 2
 	return concatrange(t, sep, i, m) .. sep .. concatrange(t, sep, m + 1, j)
 end
-local tconcat = _luwa.concat
 function table.concat(...)
 	local t, sep, i, j = ...
 	local argc = _select('#', ...)
@@ -2093,14 +2210,6 @@ local function inext(a, b)
 	end
 end
 function ipairs(t)
-	local mt = _getmetatable(t)
-	if mt then
-		local __ipairs = _rawget(mt, '__ipairs')
-		if __ipairs then
-			local a, b, c = __ipairs(t)
-			return a, b, c
-		end
-	end
 	return inext, t, 0
 end
 
@@ -2220,8 +2329,7 @@ _error = error
 
 -- To-be-closed variables. Each coroutine has a list of the values of its <close> variables in scope:
 -- l[2i-1] is a value, l[2i] the frame count when it was declared. The compiler emits calls to tbcpush & tbcclose
-local tbclists = {}
-local fdepth = _luwa.fdepth
+local tbclist, fdepth = _luwa.tbclist, _luwa.fdepth
 -- local x <close> = v, after v is stored. nil & false are kept too, so the compiler's counts stay right
 function tbcpush(v, name)
 	if v ~= nil and v ~= false then
@@ -2231,15 +2339,12 @@ function tbcpush(v, name)
 			error("variable '" .. name .. "' got a non-closable value", 1)
 		end
 	end
-	local co = co_running()
-	local l = tbclists[co]
-	if not l then
-		l = { n = 0 }
-		tbclists[co] = l
-	end
+	local l = tbclist()
 	local n = l.n + 1
 	l.n = n
-	l[2*n-1], l[2*n] = v, fdepth()
+	-- false for nil, so both are appends to the array part
+	l[2*n-1] = v or false
+	l[2*n] = fdepth()
 end
 -- Take the newest value off co's list
 local function tbcpop(l)
@@ -2256,10 +2361,13 @@ end
 -- Leaving the scope of the k newest variables: call their __close(v), newest first.
 -- An error goes on like any error, tbcunwind then closes the rest
 function tbcclose(k)
-	local l = tbclists[co_running()]
+	local l = tbclist()
 	for _ = 1, k do
-		local v = tbcpop(l)
-		if v ~= nil and v ~= false then
+		local n = l.n
+		local v = l[2*n-1]
+		l[2*n-1], l[2*n] = nil, nil
+		l.n = n - 1
+		if v then
 			local c = closemeta(v)
 			if c == nil then
 				error("metamethod 'close' is nil", 1)
@@ -2272,10 +2380,10 @@ end
 -- Closes the variables of those frames with __close(v, msg). An error in one becomes msg for the rest.
 -- Gives the error pcall returns
 function tbcunwind(msg, depth)
-	local l = tbclists[co_running()]
+	local l = tbclist()
 	-- a variable's count was taken in fdepth, called by tbcpush, called by the function declaring it.
 	-- Those functions above pcall's frame are gone
-	while l and l.n > 0 and l[2*l.n] > depth + 2 do
+	while l.n > 0 and l[2*l.n] > depth + 2 do
 		local v = tbcpop(l)
 		if v ~= nil and v ~= false then
 			local ok, e = _pcall(closemeta(v), v, msg)
@@ -2288,10 +2396,9 @@ function tbcunwind(msg, depth)
 end
 -- Close all of co's variables, for coroutine.wrap after an error & coroutine.close
 local function tbccloseall(co, msg)
-	local l = tbclists[co]
-	tbclists[co] = nil
+	local l = tbclist(co)
 	local ok = true
-	while l and l.n > 0 do
+	while l.n > 0 do
 		local v = tbcpop(l)
 		if v ~= nil and v ~= false then
 			local ok2, e = _pcall(closemeta(v), v, msg)

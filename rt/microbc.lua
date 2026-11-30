@@ -276,6 +276,12 @@ mkMop('StrConcat', {
 	arg = {'str','str'},
 	out = 'obj',
 })
+-- string.sub's bytes i..j of a string, from 1: 1 <= i & j <= its length, empty when i > j
+mkMop('StrSub', {
+	alloc = true,
+	arg = {'str', 'i32', 'i32'},
+	out = 'obj',
+})
 -- c ? a : b, on pure values. Only the chosen one is evaluated
 local Select = mkMop('Select', function(args)
 	local t = join(out(args[2]), out(args[3]))
@@ -469,6 +475,10 @@ mkMop('CallChain', {
 })
 -- Return everything after the frame's locals
 mkMop('Ret', {
+	exit = true,
+})
+-- Ret after VargPush: in JIT code called directly, up to JITNRES values go straight back (see vm's RetVarg)
+mkMop('RetVarg', {
 	exit = true,
 })
 -- Push all varargs
@@ -887,7 +897,7 @@ op(bc.AppendCallVarg, function(b) b:CallChain('push', true) end)
 op(bc.Return, function(b) b:Ret() end)
 op(bc.ReturnVarg, function(b)
 	b:VargPush()
-	b:Ret()
+	b:RetVarg()
 end)
 -- the compiler puts a Return after these, for when the function isn't a Lua one & gets a normal call
 op(bc.ReturnCall, function(b) b:CallChain('norm', false, true) end)
@@ -1211,6 +1221,17 @@ op(bc.Concat, function(b)
 		MetaOr(b, b:BinMeta(x, y, Str('__concat')), 'norm', 'concat', x, y)
 	end)
 end)
+-- x .. '' without pushing the ''
+op(bc.ToStr, function(b)
+	local x = b:Pop()
+	b:Typeck({x}, {
+		{types.str, function(b, s) b:Push(s) end},
+		{types.int, function(b, n) b:Push(b:ToString(n)) end},
+		{types.float, function(b, n) b:Push(b:ToString(n)) end},
+	}, function(b)
+		MetaOr(b, b:BinMeta(x, Str(''), Str('__concat')), 'norm', 'concat', x, Str(''))
+	end)
+end)
 
 -- Stack has init, limit & step. Arg 0 is the first of 3 locals for the loop's state, arg 1 the pc after the loop
 -- ty is the type of the 3 locals when known: 'i64' or 'f64'
@@ -1433,6 +1454,31 @@ builtin('string_byte', {
 		end
 		b:Typeck({A.arg(0), A.arg(1)}, {
 			{types.str, types.int, function(b, s, i) byte(b, s, LoadInt31(i)) end},
+		}, A.bail)
+	end,
+})
+-- string.sub(s, i) & string.sub(s, i, j), i & j fitting an i31
+builtin('string_sub', {
+	inline = { 2, 3 },
+	body = function(b, A)
+		local function sub(b, s, i, j)
+			local n = LoadStrLen(s)
+			-- negative counts from the end, then clamp to 1..n
+			local i1 = Select(Lt(i, Int(0)), Add(Add(n, i), Int(1)), i)
+			local j1 = Select(Lt(j, Int(0)), Add(Add(n, j), Int(1)), j)
+			-- an int struct reads as -2^31 & bails
+			b:If(And(Lt(Int(-0x80000000), i), Lt(Int(-0x80000000), j)),
+				function(b) A.ret(b, { b:StrSub(s, Select(Lt(i1, Int(1)), Int(1), i1), Select(Lt(n, j1), n, j1)) }) end,
+				A.bail)
+		end
+		if A.argc == 2 then
+			b:Typeck({A.arg(0), A.arg(1)}, {
+				{types.str, types.int, function(b, s, i) sub(b, s, LoadInt31(i), Int(-1)) end},
+			}, A.bail)
+			return
+		end
+		b:Typeck({A.arg(0), A.arg(1), A.arg(2)}, {
+			{types.str, types.int, types.int, function(b, s, i, j) sub(b, s, LoadInt31(i), LoadInt31(j)) end},
 		}, A.bail)
 	end,
 })

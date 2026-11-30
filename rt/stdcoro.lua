@@ -9,6 +9,7 @@ local stack = require 'stack'
 local tmppush, sget, df = stack.tmppush, stack.sget, stack.df
 
 local frame = require 'frame'
+local _table = require '_table'
 local param, vargc, getf, setf = frame.param, frame.vargc, frame.getf, frame.setf
 
 -- create(fn): a new suspended coro. fn waits in slot 0 of its stack until the first resume
@@ -162,6 +163,39 @@ local coro_running = func(function(f)
 	f:call(tmppush)
 end)
 
+-- _luwa.tbclist(co): co's list of to-be-closed variables, the running coro's when co is nil.
+-- A table, { n = 0 } until the prelude adds to it
+local tbclist = func(function(f)
+	local co = f:locals(R.coro)
+	local t = f:locals(R.tbl)
+	f:i32(0)
+	f:call(param)
+	f:refcast(R.coro)
+	f:tee(co)
+	f:refisnull()
+	f:iff(function()
+		f:loadg(oluastack)
+		f:store(co)
+	end)
+	f:load(co)
+	f:structget(coro, 'tbc')
+	f:refisnull()
+	f:iff(function()
+		f:call(alloc.newtbl)
+		f:tee(t)
+		f:loadg(GS.n)
+		f:i32(0)
+		f:refi31()
+		f:call(_table.tblset)
+		f:load(co)
+		f:load(t)
+		f:structset(coro, 'tbc')
+	end)
+	f:load(co)
+	f:structget(coro, 'tbc')
+	f:call(tmppush)
+end)
+
 local coro_status = func(function(f)
 	local a = f:locals(V)
 	f:i32(0)
@@ -200,4 +234,5 @@ return {
 	coro_yield = coro_yield,
 	coro_running = coro_running,
 	coro_status = coro_status,
+	tbclist = tbclist,
 }
