@@ -1543,7 +1543,7 @@ local isluafn = func(V, i32, function(f, v)
 end)
 
 -- dtail: a tail call in JIT'd code called directly, with its record at at & first param at base, of fn with argc args
--- (vm.jitpieces' dtail). When fn is a Lua function with JIT'd code that takes at least argc params & there's room,
+-- (vm.jitpieces' tailcore). When fn is a Lua function with JIT'd code that takes at least argc params & there's room,
 -- fn takes over the frame: its record is rewritten & fn goes at base-1, & the frame is lazy, as a direct call's is.
 -- Gives 1 then, the caller calls fn's code as a wasm tail call. Else 0, for a normal tail call
 local dtail = func(V, i32, i32, i32, i32, function(f, fn, argc, at, base)
