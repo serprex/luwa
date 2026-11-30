@@ -95,6 +95,11 @@ local function SYS(name) return string.char(bc.Syscall, (assert(sysnum[name], na
 local LOADPARAM0 = string.char(bc.LoadParam, 0, 0, 0, 0)
 local RET = string.char(bc.Return)
 
+-- Every one byte string, for string.sub (see std's onebyte)
+for b = 0, 255 do
+	addString(string.char(b))
+end
+
 local Version = 'Luwa ' .. io.open('package.json'):read('a'):gmatch('"version": "([%d.]*)"')()
 
 addStatics('float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file', 'closed file',

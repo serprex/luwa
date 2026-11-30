@@ -68,6 +68,12 @@ local genesis = func(function(f)
 		f:loadg(GS[s])
 		f:call(tblset)
 	end
+	-- string.sub's one byte strings, the interned statics
+	for b = 0, 255 do
+		f:loadg(GS[string.char(b)])
+	end
+	f:arraynewfixed(alloc.vals, 256)
+	f:storeg(require('std').onebyte)
 	f:call(require('stdstr').initclasses)
 end)
 

@@ -6,7 +6,7 @@
 //   scripts/bench.js fib loop     only these
 //   scripts/bench.js -n 5         best of 5
 //   scripts/bench.js --native     also time the host's lua
-//   scripts/bench.js --wasi       (internal) run bench/lua.wasm with the args after it
+//   scripts/bench.js --wasi       run bench/lua.wasm with the args after it, relative paths are from the cwd
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -20,11 +20,18 @@ const reflua = path.join(benchdir, "lua.wasm");
 const argv = process.argv.slice(2);
 if (argv[0] === "--wasi") {
 	const { WASI } = await import("node:wasi");
+	// The wasm's cwd is /, so map / to our cwd for relative paths & require.
+	// Each absolute arg's top dir (/home of /home/x/y.lua) maps to itself.
+	const preopens = { "/": process.cwd() };
+	for (const a of argv.slice(1)) {
+		const top = a.match(/^\/[^/]+/);
+		if (top) preopens[top[0]] = top[0];
+	}
 	const wasi = new WASI({
 		version: "preview1",
 		args: ["lua", ...argv.slice(1)],
 		env: {},
-		preopens: { "/": "/" },
+		preopens,
 		returnOnExit: true,
 	});
 	const { instance } = await WebAssembly.instantiate(fs.readFileSync(reflua), wasi.getImportObject());
