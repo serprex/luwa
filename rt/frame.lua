@@ -215,6 +215,9 @@ local callerrfn = M.global(V, true)
 -- tbcfn(msg, depth) closes to-be-closed variables after a pcall catches msg, giving the error to return.
 -- Also set by seterrfns
 local tbcfn = M.global(V, true)
+-- argfn(args...) is called by a builtin that got an arg it can't use (see badargs & microbc's ArgErr),
+-- also set by seterrfns
+local argfn = M.global(V, true)
 -- set while unwinding with the result of an xpcall handler, so the handler isn't called again
 local nohandler = M.global(i32, true)
 
@@ -987,6 +990,7 @@ end)
 local appendn = func(i32, void, function(f, n)
 	local first, i = f:locals(i32, 2)
 	local t = f:locals(R.tbl)
+	local arr, new = f:locals(R.vals, 2)
 	f:call(stacklen)
 	f:load(n)
 	f:sub()
@@ -995,7 +999,28 @@ local appendn = func(i32, void, function(f, n)
 	f:sub()
 	f:call(sget)
 	f:refcast(R.tbl)
-	f:store(t)
+	f:tee(t)
+	-- room for all n up front, so the array doesn't double as they go in
+	f:structget(tbl, 'arr')
+	f:tee(arr)
+	f:arraylen()
+	f:load(n)
+	f:ltu()
+	f:iff(function()
+		f:load(n)
+		f:arraynewdefault(vals)
+		f:tee(new)
+		f:i32(0)
+		f:load(arr)
+		f:i32(0)
+		f:load(t)
+		f:structget(tbl, 'asize')
+		f:arraycopy(vals, vals)
+		f:load(t)
+		f:load(new)
+		f:refasnonnull()
+		f:structset(tbl, 'arr')
+	end)
 	f:block(function(done)
 		f:loop(function(loop)
 			f:load(i)
@@ -1101,6 +1126,8 @@ local jitfuel = M.global(i32, true)
 -- how deep jitdepth goes, deeper goes through eval
 local JITDEPTH = 200
 local setlocals = M.global(i32, true)
+-- The prelude's _ENV, for jit.lua's guesses of which function a call calls
+local genv = M.global(R.tbl, true)
 -- A direct call's results (vm.jitpieces' dcall), nil past the ones returned
 local dres = {}
 for i = 1, alloc.JITNRES do
@@ -1931,6 +1958,48 @@ throw = func(V, i32, function(f, msg)
 	f:unreachable()
 end)
 
+-- Set by raise (below) for vm's Syscall: 1 when the builtin raised an error, & the pc to run next
+local raised = M.global(i32, true)
+local raisepc = M.global(i32, true)
+-- A builtin got an arg it can't use: call the prelude's argfn with all its args, from base to the locals.
+-- argfn's results are the builtin's: it converts the args like C Lua does & calls the builtin again,
+-- or raises the error. Returns the pc to run next
+local badargs = func(i32, function(f)
+	local n, len = f:locals(i32, 2)
+	f:loadg(argfn)
+	f:refisnull()
+	f:iff(function()
+		f:loadg(GS['invalid operation'])
+		f:call(throw)
+		f:ret()
+	end)
+	f:loadg(argfn)
+	f:call(tmppush)
+	getf(f, 'locals')
+	f:store(n)
+	f:call(stacklen)
+	f:store(len)
+	f:load(n)
+	f:call(extendtmp)
+	f:load(len)
+	getf(f, 'base')
+	f:load(n)
+	f:call(scopy)
+	f:load(n)
+	f:i32(calltypes.norm)
+	f:i32(RETALL)
+	getf(f, 'pc')
+	f:call(callmeta)
+end)
+-- For builtins that vm's Syscall runs as { err = fn }: on a bad arg, call badargs & return
+local function raise(f)
+	f:call(badargs)
+	f:storeg(raisepc)
+	f:i32(1)
+	f:storeg(raised)
+	f:ret()
+end
+
 -- Return op: results are everything after the locals
 local retframe = func(i32, function(f)
 	local at, base, retb, ty, c, e, key, len = f:locals(i32, 8)
@@ -2325,8 +2394,14 @@ return {
 	coroback = coroback,
 	throw = throw,
 	errfn = errfn,
+	genv = genv,
 	callerrfn = callerrfn,
 	tbcfn = tbcfn,
+	argfn = argfn,
+	badargs = badargs,
+	raise = raise,
+	raised = raised,
+	raisepc = raisepc,
 	pushvarg = pushvarg,
 	loadvarg = loadvarg,
 	appendn = appendn,

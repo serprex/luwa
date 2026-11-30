@@ -579,6 +579,25 @@ C.setarg = func(i32, i32, void, function(f, i, x)
 	end
 end)
 
+-- TblNew with size sz (see alloc.newtblsz), not marked as a target. Gives where the arg is, for setarg
+C.tblnew = func(i32, i32, function(f, sz)
+	local at = f:locals(i32)
+	f:i32(bc.TblNew)
+	f:call(emitop)
+	pc(f)
+	f:store(at)
+	for sh = 0, 24, 8 do
+		fget(f, 'bc')
+		f:load(sz)
+		if sh > 0 then
+			f:i32(sh)
+			f:shru()
+		end
+		f:call(bbpush)
+	end
+	f:load(at)
+end)
+
 -- the 4 bytes at i, read back
 local readarg = func(i32, i32, function(f, i)
 	for k = 0, 3 do

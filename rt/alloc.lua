@@ -285,6 +285,54 @@ local newtbl = func(M.ref(tbl), function(f)
 	f:refnull(tbl)
 	f:structnew(tbl)
 end)
+-- A table with room for na array values & nh hash pairs, sz is na | nh << 16.
+-- The hash stays at most half full, like tblset keeps it
+local newtblsz = func(i32, M.ref(tbl), function(f, sz)
+	local na, nh, cap = f:locals(i32, 3)
+	f:load(sz)
+	f:i32(0xffff)
+	f:band()
+	f:store(na)
+	f:load(sz)
+	f:i32(16)
+	f:shru()
+	f:i32(1)
+	f:shl()
+	f:store(nh)
+	f:i32(4)
+	f:store(cap)
+	f:loop(function(loop)
+		f:load(cap)
+		f:load(nh)
+		f:ltu()
+		f:iff(function()
+			f:load(cap)
+			f:i32(1)
+			f:shl()
+			f:store(cap)
+			f:br(loop)
+		end)
+	end)
+	f:i32(types.tbl)
+	f:call(nextid)
+	f:i32(0)
+	f:i32(0)
+	f:i32(0)
+	f:load(cap)
+	f:i32(1)
+	f:shl()
+	f:arraynewdefault(vals)
+	f:i32(0)
+	f:load(na)
+	f:iff(M.ref(vals), function()
+		f:load(na)
+		f:arraynewdefault(vals)
+	end, function()
+		f:loadg(emptyvals)
+	end)
+	f:refnull(tbl)
+	f:structnew(tbl)
+end)
 
 -- A fresh jitcell, for a new function that isn't a closure of another
 local function newjitcell(f)
@@ -376,6 +424,7 @@ return {
 	newstr = newstr,
 	strfrombytes = strfrombytes,
 	newtbl = newtbl,
+	newtblsz = newtblsz,
 	newfunc = newfunc,
 	newstack = newstack,
 	newframes = newframes,

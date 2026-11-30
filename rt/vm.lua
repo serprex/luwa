@@ -499,7 +499,7 @@ defEmit('LoadFuncParamc', function(f)
 	f:structget(functy, 'paramc')
 end)
 callmop('TblGet', tblget)
-callmop('NewTbl', alloc.newtbl)
+callmop('NewTbl', alloc.newtblsz)
 callmop('TblSet', tblset)
 callmop('Box', alloc.newbox)
 -- i31 when it fits, else box. Written out so the common case doesn't call
@@ -531,6 +531,44 @@ defEmit('IntObjFromInt64', {'i64'}, function(f, mop, ctx, x)
 	end)
 end)
 callmop('FltObjFromFlt', alloc.newf64)
+numop('Abs', 'abs')
+numop('Floor', 'floor')
+numop('Ceil', 'ceil')
+defEmit('FltFitsInt', {'f64'}, function(f, mop, ctx, x)
+	f:tee(x)
+	f:f64(-0x1p63)
+	f:ge()
+	f:load(x)
+	f:f64(0x1p63)
+	f:lt()
+	f:band()
+end)
+defEmit('Wrap', function(f) f:i32wrap() end)
+defEmit('StrByte', {'i32'}, function(f, mop, ctx, i)
+	f:store(i)
+	f:structget(str, 'bytes')
+	f:load(i)
+	f:arrayget(bytes, false)
+end)
+callmop('TblGetI', _table.tblgeti)
+callmop('VargGet', frame.varg)
+-- In & SetOut use the wasm locals the inlining piece gives in ctx.inargs & ctx.outs, Bail branches to its ctx.bail
+defEmit('In', function(f, mop, ctx)
+	f:load(assert(ctx.inargs, 'In outside an inlined builtin')[mop[1]])
+end)
+defMop('SetOut', function(mop, ctx)
+	resolve(ctx, mop[2])
+	cg(ctx, function(f)
+		f:store(ctx.outs[mop[1]])
+	end)
+end)
+defMop('Bail', function(mop, ctx)
+	cg(ctx, function(f)
+		f:br(ctx.bail)
+		f:unreach()
+		ctx.js.dead = true
+	end)
+end)
 defEmit('Flt64Int', function(f) f:i64truncs() end)
 defEmit('Int64Flt', function(f) f:f64converts() end)
 -- Push & Pop are written out here rather than calling tmppush & tmppop, the engine doesn't inline them into eval
@@ -1260,6 +1298,27 @@ defMop('Error', function(mop, ctx)
 		callmeta(ctx, #mop, calltypes.norm, 0, ctx.argoffset)
 	end
 end)
+-- ArgErr(args...): call the prelude's argfn(args...), keeping its 1 result. Raises 'invalid operation' before it's set
+defMop('ArgErr', function(mop, ctx)
+	jitflush(ctx)
+	cg(ctx, function(f, scopes)
+		f:loadg(frame.argfn)
+		f:refisnull()
+		f:iff(function()
+			f:loadg(GS['invalid operation'])
+			f:call(frame.throw)
+			switchframe(f, ctx, scopes)
+		end)
+		-- only that branch left
+		if ctx.js then
+			ctx.js.dead = false
+		end
+		f:loadg(frame.argfn)
+		f:call(tmppush)
+	end)
+	pushargs(ctx, mop, 1)
+	callmeta(ctx, #mop, calltypes.norm, 1, ctx.argoffset)
+end)
 defMop('CallMeta', function(mop, ctx)
 	jitflush(ctx)
 	pushargs(ctx, mop, 2)
@@ -1457,7 +1516,8 @@ defMop('Syscall', function(mop, ctx)
 
 		-- Each builtin is a wasm func to call, or a function that writes its code inline.
 		-- { sw = fn } is a builtin that may switch frames: fn gets the pc after the syscall
-		-- & returns the pc to run next, the way call ops do
+		-- & returns the pc to run next, the way call ops do.
+		-- { err = fn } is one that switches frames only on a bad arg, see frame.raise
 		local impl = {
 			pcall = { sw = std.pcall },
 			xpcall = { sw = std.xpcall },
@@ -1467,13 +1527,9 @@ defMop('Syscall', function(mop, ctx)
 			_seterrfns = std.seterrfns,
 			select = { sw = std.select },
 			error = { sw = std.error },
-			type = { sw = std.type },
-			rawget = std.rawget,
-			rawset = std.rawset,
-			rawequal = std.rawequal,
-			rawlen = std.rawlen,
-			next = std.next,
-			string_byte = std.string_byte,
+			rawset = { err = std.rawset },
+			next = { err = std.next },
+			string_byte = { err = std.string_byte },
 			string_char = std.string_char,
 			coro_status = stdcoro.coro_status,
 			coro_running = stdcoro.coro_running,
@@ -1481,19 +1537,15 @@ defMop('Syscall', function(mop, ctx)
 			coro_resume = { sw = stdcoro.coro_resume },
 			coro_yield = { sw = stdcoro.coro_yield },
 			debug_getmetatable = stddebug.debug_getmetatable,
-			debug_setmetatable = stddebug.debug_setmetatable,
-			math_type = stdmath.math_type,
-			math_abs = stdmath.math_abs,
-			math_ceil = stdmath.math_ceil,
-			math_floor = stdmath.math_floor,
-			math_sin = stdmath.math_sin,
-			math_cos = stdmath.math_cos,
-			math_tan = stdmath.math_tan,
-			math_asin = stdmath.math_asin,
-			math_acos = stdmath.math_acos,
-			math_exp = stdmath.math_exp,
-			math_log = stdmath.math_log,
-			math_atan = stdmath.math_atan,
+			debug_setmetatable = { err = stddebug.debug_setmetatable },
+			math_sin = { err = stdmath.math_sin },
+			math_cos = { err = stdmath.math_cos },
+			math_tan = { err = stdmath.math_tan },
+			math_asin = { err = stdmath.math_asin },
+			math_acos = { err = stdmath.math_acos },
+			math_exp = { err = stdmath.math_exp },
+			math_log = { err = stdmath.math_log },
+			math_atan = { err = stdmath.math_atan },
 			_fn_set_localc = std.fn_set_localc,
 			_fn_set_paramc = std.fn_set_paramc,
 			_fn_set_isdotdotdot = std.fn_set_isdotdotdot,
@@ -1507,10 +1559,10 @@ defMop('Syscall', function(mop, ctx)
 			_upval = std.upval,
 			_fdepth = std.fdepth,
 			_slot = std.slot,
-			string_sub = std.string_sub,
+			string_sub = { err = std.string_sub },
 			_reinterp = std.reinterp,
 			_host = std.host,
-			table_unpack = std.table_unpack,
+			table_unpack = { err = std.table_unpack },
 			_lex = std.lexgen,
 			_compile = std.compile,
 			_strmap = stdstr.strmap,
@@ -1541,6 +1593,18 @@ defMop('Syscall', function(mop, ctx)
 						f:load(ctx.pc.r)
 						f:call(body.sw)
 						switchframe(f, ctx, scopes)
+					elseif type(body) == 'table' and rawget(body, 'err') then
+						f:call(body.err)
+						f:loadg(frame.raised)
+						f:iff(function()
+							f:i32(0)
+							f:storeg(frame.raised)
+							f:loadg(frame.raisepc)
+							switchframe(f, ctx, scopes)
+						end)
+						if ctx.js then
+							ctx.js.dead = false
+						end
 					else
 						f:call(body)
 					end
@@ -1767,6 +1831,9 @@ local function jitpieces(jm)
 	local dfn = f:locals(V)
 	local dout = table.pack(f:locals(V, alloc.JITNARG))
 	local dpc, dfs = f:locals(i32, 2)
+	-- a builtin inlined at a call reads its args from dout & sets its results in outs, see dcall
+	local outs = table.pack(f:locals(V, alloc.JITNRES))
+	ctx.inargs, ctx.outs = dout, outs
 	-- The JIT keeps the top of the Lua stack in these locals between ops, see jit.lua
 	local NSLOT = 16
 	-- & when known to be ints or floats, in these, NSLOT i64s then NSLOT f64s
@@ -1794,6 +1861,48 @@ local function jitpieces(jm)
 		f:structget(frames, 'len')
 		f:geu()
 	end
+	-- Leaves 1 when the record at myat is still this function's frame: counted in the frames it started with,
+	-- with the same base & a function with this code at base-1. After an error unwinds past it, another frame
+	-- can take its place with the same base, eg the one pcall makes for tbcfn
+	local function ismine(f)
+		f:load(myat)
+		f:load(entryframes)
+		f:structget(frames, 'len')
+		f:lts()
+		f:iff(i32, function()
+			f:load(entryframes)
+			f:structget(frames, 'arr')
+			f:load(myat)
+			f:i32(df.base)
+			f:add()
+			f:arrayget(alloc.i32s)
+			f:load(ctx.base.r)
+			f:eq()
+			f:iff(i32, function()
+				f:load(entrystack)
+				f:structget(stack, 'arr')
+				f:load(ctx.base.r)
+				f:i32(1)
+				f:sub()
+				f:arrayget(vals)
+				f:tee(tv)
+				f:reftest(M.ref(functy))
+				f:iff(i32, function()
+					f:load(tv)
+					f:refcast(R.functy)
+					f:structget(functy, 'bc')
+					f:load(ctx.bc.r)
+					f:refeq()
+				end, function()
+					f:i32(0)
+				end)
+			end, function()
+				f:i32(0)
+			end)
+		end, function()
+			f:i32(0)
+		end)
+	end
 	local oplist = {}
 	for op in pairs(microbc.ops) do
 		oplist[#oplist+1] = op
@@ -1812,6 +1921,30 @@ local function jitpieces(jm)
 			for i, v in ipairs(list) do
 				tgens[op][i] = genOp(ctx, op, v.blk)
 			end
+		end
+	end
+	-- builtins inlined at calls, see microbc's builtins: igens[bi][argc][retc],
+	-- vgens[retc] for select at a CallVarg & vtgen at a ReturnCallVarg
+	local igens, vgens, vsel, vtgen = {}, {}, nil, nil
+	for bix, bi in ipairs(microbc.builtins) do
+		local function gen(argc, retc, varg, exact)
+			local blk, err = microbc.inline(bi, argc, retc, varg, exact)
+			assert(not err, bi.name .. ': ' .. tostring(err))
+			return genOp(ctx, nil, blk)
+		end
+		igens[bix] = {}
+		for _, argc in ipairs(bi.inline or {}) do
+			igens[bix][argc] = {}
+			for retc = 0, alloc.JITNRES do
+				igens[bix][argc][retc] = gen(argc, retc)
+			end
+		end
+		if bi.varg then
+			vsel = bi
+			for retc = 0, alloc.JITNRES do
+				vgens[retc] = gen(1, retc, true)
+			end
+			vtgen = gen(1, 1, true, true)
 		end
 	end
 	for _, wty in ipairs(ctx.regtys) do
@@ -1957,6 +2090,11 @@ local function jitpieces(jm)
 			f:load(at)
 			f:load(myat)
 			f:eq()
+			f:iff(i32, function()
+				ismine(f)
+			end, function()
+				f:i32(0)
+			end)
 			f:iff(function()
 				f:loadg(frame.setlocals)
 				f:load(epoch)
@@ -1970,9 +2108,10 @@ local function jitpieces(jm)
 				f:gap{ kind = 'nop', inner = f.scope - ctx.jitroot }
 				f:unreach()
 			end)
+			-- at myat but not this frame: it's gone, another took its place
 			f:load(at)
 			f:load(myat)
-			f:lts()
+			f:les()
 			f:loadg(frame.jitdepth)
 			f:i32(JITDEPTH)
 			f:ges()
@@ -2092,13 +2231,8 @@ local function jitpieces(jm)
 	-- Slots under the function stay in slots, with room left for them under the callee's frame.
 	-- The under gaps are for them: 0 is i32.const of how many, 1 pushes them onto the Lua stack,
 	-- 2 writes them in that room (undset)
-	local function dcall(argc, retc)
-		for i = argc, 1, -1 do
-			gpop()
-			f:store(dout[i])
-		end
-		gpop()
-		f:store(dfn)
+	-- The call, after the function & args were popped into dfn & dout. It leaves the results in frame.dres
+	local function dcallcore(argc, retc)
 		f:block(function(ok)
 			f:block(function(slow)
 				f:load(dfn)
@@ -2165,22 +2299,9 @@ local function jitpieces(jm)
 				f:storeg(frame.jitdepth)
 				-- the callee left its JIT'd code, it counted its frame & so this one in the lengths first.
 				-- The slots under the function go in their room, if this frame is still there (see wbguard)
-				f:load(myat)
-				f:load(entryframes)
-				f:structget(frames, 'len')
-				f:lts()
+				ismine(f)
 				f:iff(function()
-					f:load(entryframes)
-					f:structget(frames, 'arr')
-					f:load(myat)
-					f:i32(df.base)
-					f:add()
-					f:arrayget(alloc.i32s)
-					f:load(ctx.base.r)
-					f:eq()
-					f:iff(function()
-						f:gap{ kind = 'under', 2 }
-					end)
+					f:gap{ kind = 'under', 2 }
 				end)
 				f:load(xcode)
 				f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
@@ -2233,10 +2354,75 @@ local function jitpieces(jm)
 			f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
 			f:unreach()
 		end)
+	end
+	-- Before the call, inlines the builtin bi when it's given & the function is bi (see microbc's builtins):
+	-- gen is bi's microcode, it reads the args from dout & sets the results in outs, or bails to the call
+	local function inlined(bi, gen, retc, call)
+		f:block(function(done)
+			f:block(function(slow)
+				f:load(dfn)
+				f:loadg(GF[bi.name])
+				f:refeq()
+				f:eqz()
+				f:brif(slow)
+				ctx.bail = slow
+				gen({})
+				ctx.bail = nil
+				f:br(done)
+			end)
+			js.dead = false
+			call()
+			js.dead = false
+		end)
 		for i = 1, retc do
-			f:loadg(frame.dres[i])
+			f:load(outs[i])
 			gpush()
 		end
+	end
+	local function dcall(argc, retc, bi, gen)
+		for i = argc, 1, -1 do
+			gpop()
+			f:store(dout[i])
+		end
+		gpop()
+		f:store(dfn)
+		if not bi then
+			dcallcore(argc, retc)
+			for i = 1, retc do
+				f:loadg(frame.dres[i])
+				gpush()
+			end
+			return
+		end
+		inlined(bi, gen, retc, function()
+			dcallcore(argc, retc)
+			for i = 1, retc do
+				f:loadg(frame.dres[i])
+				f:store(outs[i])
+			end
+		end)
+	end
+	-- select inlined at a CallVarg op of one call with 1 fixed arg, keeping retc results, else the normal call.
+	-- With tail at a ReturnCallVarg: its 1 result goes in a slot for the Return after it, else the normal tail call
+	local function vselect(retc, tail)
+		gpop()
+		f:store(dout[1])
+		gpop()
+		f:store(dfn)
+		-- the microcode reads this frame's varargs
+		unlazy(f)
+		inlined(vsel, tail and vtgen or vgens[retc], retc, function()
+			f:gap{ kind = 'under', 1 }
+			f:load(dfn)
+			f:call(tmppush)
+			f:load(dout[1])
+			f:call(tmppush)
+			f:load(ctx.bc.r)
+			f:load(ctx.pc.r)
+			f:i32(calltypes.norm)
+			f:call(tail and frame.tailchainvarg or frame.callchainvarg)
+			switchframe(f, ctx, nil, not tail)
+		end)
 	end
 	-- Direct return, jit.lua uses it for a Return op with its c results in slots. In a direct call (dargs >= 0)
 	-- they go in frame.dres, & when frame.dpop says it's returned that way, it returns 4. Else they go on the Lua stack for a normal return
@@ -2353,6 +2539,22 @@ local function jitpieces(jm)
 	for c = 0, alloc.JITNRES do
 		drets[c + 1] = slotpiece(function() dret(c) end)
 	end
+	-- icalls[((bi - 1) * (JITNARG + 1) + argc) * (JITNRES + 1) + retc + 1], false for none.
+	-- vsels[retc + 1], & vsels[JITNRES + 2] at a ReturnCallVarg
+	local icalls, vsels = {}, {}
+	for bix, bi in ipairs(microbc.builtins) do
+		for argc = 0, alloc.JITNARG do
+			for retc = 0, alloc.JITNRES do
+				local gen = igens[bix][argc] and igens[bix][argc][retc]
+				icalls[#icalls+1] = gen and slotpiece(function() dcall(argc, retc, bi, gen) end) or false
+			end
+		end
+	end
+	for retc = 0, alloc.JITNRES do
+		vsels[retc + 1] = slotpiece(function() vselect(retc) end)
+	end
+	-- the one at a ReturnCallVarg is last
+	vsels[#vsels+1] = slotpiece(function() vselect(1, true) end)
 	-- the code for a Push, Pop & Peek on the Lua stack itself
 	local function snippet(fn)
 		local start = #f.bcode
@@ -2383,8 +2585,8 @@ local function jitpieces(jm)
 		f:push(V)
 		f:call(sset)
 	end)
-	-- writing back is only safe while this function's frame is still there: in the frames it started with,
-	-- with the same base, & its Lua stack reaches past its locals. After a direct call that stack may not be the
+	-- writing back is only safe while this function's frame is still there (see ismine),
+	-- & its Lua stack reaches past its locals. After a direct call that stack may not be the
 	-- running one (the callee yielded), so gstack is set to it while writing back, & wbdone puts it back.
 	-- Leaves whether the frame is there, & how far the stack reaches past locbase for the JIT to test
 	local wbguard = snippet(function()
@@ -2392,22 +2594,7 @@ local function jitpieces(jm)
 		f:store(curstack)
 		f:load(entrystack)
 		f:storeg(gstack)
-		f:load(myat)
-		f:load(entryframes)
-		f:structget(frames, 'len')
-		f:lts()
-		f:iff(i32, function()
-			f:load(entryframes)
-			f:structget(frames, 'arr')
-			f:load(myat)
-			f:i32(df.base)
-			f:add()
-			f:arrayget(alloc.i32s)
-			f:load(ctx.base.r)
-			f:eq()
-		end, function()
-			f:i32(0)
-		end)
+		ismine(f)
 		f:call(stacklen)
 		f:load(ctx.locbase.r)
 		f:sub()
@@ -2569,6 +2756,8 @@ local function jitpieces(jm)
 		dcalls = dcalls,
 		drets = drets,
 		dtails = dtails,
+		icalls = icalls,
+		vsels = vsels,
 		-- 0 based, the args follow it
 		dargs = dargs - 1,
 		locals = bytestr(f.localbc, 1, #f.localbc),
