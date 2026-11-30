@@ -1206,6 +1206,7 @@ callmop('NewIdxWalk', frame.idxset)
 callmop('IdxWalkI', frame.idxgeti)
 callmop('NewIdxWalkI', frame.idxseti)
 callmop('StrConcat', _string.strconcat)
+callmop('StrSub', _string.substr)
 callmop('ToString', _string.numtostr)
 callmop('MakeClosure', frame.makeclosure)
 callmop('VargPushN', frame.loadvarg)
@@ -1401,6 +1402,32 @@ defMop('Ret', function(mop, ctx)
 		switchframe(f, ctx, scopes)
 	end)
 end)
+defMop('RetVarg', function(mop, ctx)
+	cg(ctx, function(f, scopes)
+		if ctx.jit then
+			-- in a direct call, up to JITNRES results on the Lua stack go straight back in frame.dres, see dpop
+			f:load(ctx.dargs)
+			f:i32(0)
+			f:ges()
+			f:iff(function()
+				for i = 1, alloc.JITNRES do
+					f:refnull(M.heap.eq)
+					f:storeg(frame.dres[i])
+				end
+				f:load(ctx.myat)
+				f:load(ctx.base.r)
+				f:i32(0)
+				f:call(frame.dpop)
+				f:iff(function()
+					f:i32(4)
+					f:ret()
+				end)
+			end)
+		end
+		f:call(ctx.jit and frame.retone or frame.retframe)
+		switchframe(f, ctx, scopes)
+	end)
+end)
 -- JIT code: each branch of an If or Typeck starts from the stack use before it.
 -- After, the stack use is that of the branches that didn't leave the op, which have to agree.
 -- fallsthru is when there's no else & code can skip all the branches
@@ -1586,6 +1613,9 @@ defMop('Syscall', function(mop, ctx)
 			_fltdigits = stdstr.fltdigits,
 			_fmtint = stdstr.fmtint,
 			_findplain = stdstr.findplain,
+			_tbclist = stdcoro.tbclist,
+			_gsub = stdstr.gsub,
+			_find = stdstr.find,
 			_random = function()
 				f:call(rt.random)
 				f:call(alloc.newf64)
@@ -1833,6 +1863,7 @@ local function jitpieces(jm)
 	-- for runframes: why the loop was left, the frame index of this function's frame,
 	-- frame.setlocals when it started, & the frame it calls
 	local xcode, myat, epoch, at, cbase = f:locals(i32, 5)
+	ctx.myat, ctx.dargs = myat, dargs
 	local farr = f:locals(R.i32s)
 	local cfn = f:locals(R.functy)
 	local ccode = f:locals(R.jitfty)
@@ -1991,7 +2022,7 @@ local function jitpieces(jm)
 	-- ops that use the Lua stack other than with Push, Pop & Peek, leave the op for a call or return,
 	-- or read the frame (VargCount)
 	local m = microbc.mops
-	local stackmops = { [m.CallChain] = true, [m.Ret] = true, [m.VargPush] = true, [m.VargPushN] = true,
+	local stackmops = { [m.CallChain] = true, [m.Ret] = true, [m.RetVarg] = true, [m.VargPush] = true, [m.VargPushN] = true,
 		[m.AppendN] = true, [m.AppendVarg] = true, [m.Syscall] = true, [m.MakeClosure] = true,
 		[m.VargCount] = true }
 	local pieces, oplen = {}, {}

@@ -57,5 +57,8 @@ return {
 	'_fltdigits',
 	'_fmtint',
 	'_findplain',
+	'_tbclist',
+	'_gsub',
+	'_find',
 	'_compile',
 }

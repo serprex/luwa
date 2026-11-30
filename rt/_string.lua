@@ -188,8 +188,64 @@ local numtostr = M.func(V, M.ref(str), function(f, x)
 	end)
 end)
 
+-- The 256 one byte strings, made & interned at start (see env's genesis).
+-- string.sub returns these, so comparing one to a constant is a ref compare
+local onebyte = M.global(M.refnull(alloc.vals), true)
+
+-- s's bytes i..j, from 1, for string.sub: 1 <= i & j <= #s, empty when i > j. One byte is onebyte's string
+local substr = M.func(R.str, i32, i32, V, function(f, s, i, j)
+	local b, nb = f:locals(R.bytes, 2)
+	f:load(s)
+	f:structget(str, 'bytes')
+	f:store(b)
+	f:load(i)
+	f:load(j)
+	f:eq()
+	f:iff(function()
+		f:loadg(onebyte)
+		f:load(b)
+		f:load(i)
+		f:i32(1)
+		f:sub()
+		f:arrayget(bytes, false)
+		f:arrayget(alloc.vals)
+		f:ret()
+	end)
+	f:load(i)
+	f:load(j)
+	f:gts()
+	f:iff(function()
+		f:i32(0)
+		f:arraynewdefault(bytes)
+		f:call(alloc.strfrombytes)
+		f:ret()
+	end)
+	f:load(j)
+	f:load(i)
+	f:sub()
+	f:i32(1)
+	f:add()
+	f:arraynewdefault(bytes)
+	f:tee(nb)
+	f:i32(0)
+	f:load(b)
+	f:load(i)
+	f:i32(1)
+	f:sub()
+	f:load(j)
+	f:load(i)
+	f:sub()
+	f:i32(1)
+	f:add()
+	f:arraycopy(bytes, bytes)
+	f:load(nb)
+	f:call(alloc.strfrombytes)
+end)
+
 return {
 	strcmp = strcmp,
 	strconcat = strconcat,
 	numtostr = numtostr,
+	onebyte = onebyte,
+	substr = substr,
 }
