@@ -74,7 +74,7 @@ local function isvaltype(t)
 	return t == i32 or t == i64 or t == f32 or t == f64 or (type(t) == 'table' and t.isref)
 end
 local function assert_isvty(ty)
-	return assert(isvaltype(ty), tyname(ty))
+	if not isvaltype(ty) then error(tyname(ty), 2) end
 end
 
 -- Which abstract hierarchy a heap type belongs to
@@ -166,7 +166,9 @@ local function normfield(e)
 	else
 		fe = { type = e, mut = false }
 	end
-	assert(isvaltype(fe.type) or fe.type == i8 or fe.type == i16, 'Bad field type ' .. tyname(fe.type))
+	if not (isvaltype(fe.type) or fe.type == i8 or fe.type == i16) then
+		error('Bad field type ' .. tyname(fe.type))
+	end
 	return fe
 end
 
@@ -479,7 +481,7 @@ function modmeth:encodevt(dst, t)
 	if type(t) == 'number' then
 		dst[#dst+1] = t
 	else
-		assert(t.isref, tyname(t))
+		if not t.isref then error(tyname(t)) end
 		if t.null and type(t.heap) == 'number' then
 			dst[#dst+1] = t.heap
 		else
@@ -623,7 +625,7 @@ function funcmeta:emittype(d)
 end
 
 function funcmeta:push(ty)
-	assert(isvaltype(ty) or ty == bot, tyname(ty))
+	if not (isvaltype(ty) or ty == bot) then error(tyname(ty), 2) end
 	self.stack[#self.stack+1] = ty
 end
 -- Type n below the top, 0 is the top
@@ -658,7 +660,9 @@ end
 -- Pop a ref, returns its type
 function funcmeta:popref()
 	local r = self:pop()
-	assert(r == bot or (type(r) == 'table' and r.isref), 'Expected a ref, got ' .. tyname(r))
+	if not (r == bot or (type(r) == 'table' and r.isref)) then
+		error('Expected a ref, got ' .. tyname(r))
+	end
 	return r
 end
 -- Check the top of the stack matches tys, without popping

@@ -651,6 +651,10 @@ local std_string_char = func(function(f)
 	f:call(tmppush)
 end)
 
+-- The 256 one byte strings, made & interned at start (see env's genesis).
+-- string.sub returns these, so comparing one to a constant is a ref compare
+local onebyte = M.global(M.refnull(vals), true)
+
 -- string.sub(s, i=1, j=-1): bytes s[i..j]. Negative i, j count from the end
 local std_string_sub = func(function(f)
 	local len, i, j = f:locals(i32, 3)
@@ -726,6 +730,21 @@ local std_string_sub = func(function(f)
 		f:store(i)
 		f:i32(0)
 		f:store(j)
+	end)
+	-- one byte: the shared string for it
+	f:load(i)
+	f:load(j)
+	f:eq()
+	f:iff(function()
+		f:loadg(onebyte)
+		f:load(b)
+		f:load(i)
+		f:i32(1)
+		f:sub()
+		f:arrayget(bytes, false)
+		f:arrayget(vals)
+		f:call(tmppush)
+		f:ret()
 	end)
 
 	f:load(j)
@@ -1190,6 +1209,7 @@ return {
 	string_byte = std_string_byte,
 	string_char = std_string_char,
 	string_sub = std_string_sub,
+	onebyte = onebyte,
 	reinterp = std_reinterp,
 	table_unpack = std_table_unpack,
 	host = std_host,
