@@ -865,8 +865,8 @@ local function strfind(s, p, init, plain, find)
 	end
 	return s1, e, level
 end
--- These take 1 or 2 captures into locals, rather than return the call of something giving them all:
--- calls with a fixed number of results stay direct calls in JIT'd code
+-- Takes 1 capture into a local: a call after other values in a return keeps every result, which isn't a
+-- direct call in JIT'd code
 function string.find(s, p, init, plain)
 	local s1, e, level = strfind(s, p, init, plain, true)
 	if not s1 then
@@ -882,6 +882,7 @@ function string.find(s, p, init, plain)
 	end
 	return s1, e - 1, checkcaps(wcaptures())
 end
+-- Takes 1 or 2 captures into locals: a vararg function called directly costs more than this
 function string.match(s, p, init)
 	local s1, e, level = strfind(s, p, init, false, false)
 	if not s1 then
@@ -926,15 +927,6 @@ function string.gmatch(s, p, init)
 		lastmatch = e
 		if level == 0 then
 			return (wcapture(1, s1, e))
-		elseif level <= 2 then
-			local a, b = wcaptures()
-			if a == false then
-				_error('unfinished capture')
-			end
-			if level == 1 then
-				return a
-			end
-			return a, b
 		end
 		return checkcaps(wcaptures())
 	end
