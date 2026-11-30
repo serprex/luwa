@@ -87,9 +87,16 @@ mod:export('jitmem', _jit.mem)
 export(_jit, 'jitbegin', 'jitbody', 'jitend')
 -- names for the name section. std & co are otherwise only required while eval is built
 for _, name in ipairs{ 'alloc', 'obj', 'util', 'stack', '_table', '_string', '_float', '_lex', 'rt', 'frame',
-		'vm', 'env', 'jsapi', 'std', 'stdcoro', 'stddebug', 'stdmath', 'jit' } do
+		'vm', 'env', 'jsapi', 'std', 'stdcoro', 'stddebug', 'stdmath', 'stdstr', 'jit' } do
 	M.namefuncs(name .. '.', require(name))
 end
+-- Names for JIT modules, which rt.js adds as a name section when profiling. The first line is the index of
+-- the first copied rt func & of the first JIT'd function, then a line per copied rt func
+local jitnames = { jm.fid .. ' ' .. jit.nfuncs }
+for i, fu in ipairs(jm._func) do
+	jitnames[#jitnames+1] = fu.fn.name or M.funcwhere(fu.fn) or 'jit.own' .. i
+end
+mod:custom('luwa.jitnames', table.concat(jitnames, '\n'))
 local chunks = mod:compile()
 
 -- output file is rt.wasm, or the first arg
