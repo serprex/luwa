@@ -354,7 +354,7 @@ local label = M.struct({
 local gotos = M.struct({
 	{ R.str, name = 'name' },
 	{ i32, name = 'line' },
-	-- where its jump's target is, & its <close> count's const index (-1 for none)
+	-- where its jump's target is, & where its <close> count is (-1 for none)
 	{ i32, name = 'pc' },
 	{ i32, name = 'kpc' },
 	{ i32, name = 'tbcn' },
@@ -779,9 +779,7 @@ local closefunc = func(M.ref(fs), function(f)
 			f:refasnonnull()
 			f:structget(label, 'tbcn')
 			f:sub()
-			f:refi31()
-			f:call(C.konst)
-			f:call(C.patch)
+			f:call(C.setarg)
 		end)
 	end)
 	f:i32(0)

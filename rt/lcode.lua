@@ -745,16 +745,28 @@ local function loadk(f, v)
 	end)
 end
 C.loadk = loadk
--- LoadConst of an int
-local function loadki(f, n)
-	loadk(f, function()
-		if type(n) == 'number' then
-			f:i32(n)
-		else
-			n(f)
+-- LoadInt31 of n, which has to fit an i31
+local loadi31 = func(i32, void, function(f, n)
+	f:i32(bc.LoadInt31)
+	f:call(emitop)
+	for sh = 0, 24, 8 do
+		fget(f, 'bc')
+		f:load(n)
+		if sh > 0 then
+			f:i32(sh)
+			f:shru()
 		end
-		f:refi31()
-	end)
+		f:call(bbpush)
+	end
+end)
+-- Push int n, n is a number or a pusher of an i32 that fits an i31
+local function loadki(f, n)
+	if type(n) == 'number' then
+		f:i32(n)
+	else
+		n(f)
+	end
+	f:call(loadi31)
 end
 C.loadki = loadki
 
@@ -1404,8 +1416,8 @@ C.checkglobal = func(M.ref(var), i32, R.str, void, function(f, v, glob, name)
 	end)
 end)
 
--- <close>: close the k newest <close> variables with the prelude's helper. Gives where k's const index
--- is, so a goto can patch it once the count is known
+-- <close>: close the k newest <close> variables with the prelude's helper. Gives where k is in the
+-- bytecode, so a goto can set it once the count is known
 C.tbcclose = func(i32, i32, i32, function(f, k, force)
 	local kpc = f:locals(i32)
 	f:i32(-1)
@@ -1657,7 +1669,16 @@ C.discharge = func(i32, i32, function(f, n)
 				op(f, bc.LoadTrue)
 			end)
 			k(EK.const, function()
-				loadk(f, function() f:loadg(G.ev) end)
+				f:loadg(G.ev)
+				f:reftest(M.ref(M.heap.i31))
+				f:iff(function()
+					f:loadg(G.ev)
+					f:refcast(M.ref(M.heap.i31))
+					f:i31gets()
+					f:call(loadi31)
+				end, function()
+					loadk(f, function() f:loadg(G.ev) end)
+				end)
 			end)
 			k(EK.func, function()
 				f:loadg(G.ev)

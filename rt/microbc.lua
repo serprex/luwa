@@ -175,6 +175,22 @@ local LoadInt = mkMop('LoadInt', {
 	arg = {'int'},
 	out = 'i64',
 })
+-- An int's value when it's an i31. Int structs are all outside i31 range & give -2^31,
+-- so a range check sends them elsewhere
+local LoadInt31 = mkMop('LoadInt31', {
+	arg = {'int'},
+	out = 'i32',
+})
+-- An i32 known to fit an i31, as an int
+local I31 = mkMop('I31', {
+	arg = {'i32'},
+	out = 'int',
+})
+-- i32 to i64, keeping the sign
+local Extend = mkMop('Extend', {
+	arg = {'i32'},
+	out = 'i64',
+})
 local LoadFlt = mkMop('LoadFlt', {
 	arg = {'float'},
 	out = 'f64',
@@ -525,10 +541,6 @@ local FltFitsInt = mkMop('FltFitsInt', {
 	arg = {'f64'},
 	out = 'i32',
 })
-local Wrap = mkMop('Wrap', {
-	arg = {'i64'},
-	out = 'i32',
-})
 -- Byte i of a string, from 0
 local StrByte = mkMop('StrByte', {
 	arg = {'str', 'i32'},
@@ -831,6 +843,8 @@ op(bc.StoreLocalBox, function(b)
 	b:SetBox(b:LoadLocal(Arg(0)), v)
 end)
 op(bc.LoadConst, function(b) b:Push(LoadConst(Arg(0))) end)
+op(bc.LoadInt31, function(b) b:Push(I31(Arg(0))) end)
+top(bc.LoadInt31, {}, function(b) b:PushN(Extend(Arg(0))) end)
 op(bc.Pop, function(b) b:Pop() end)
 for _, t in ipairs{ I, F } do
 	top(bc.LoadLocal, { l = t }, function(b) b:PushN(b:LoadLocalN(Arg(0), t)) end)
@@ -1418,12 +1432,7 @@ builtin('string_byte', {
 			return
 		end
 		b:Typeck({A.arg(0), A.arg(1)}, {
-			{types.str, types.int, function(b, s, i)
-				local x = LoadInt(i)
-				b:If(And(Le(Int64(1), x), Le(x, Int64(0x7fffffff))),
-					function(b) byte(b, s, Wrap(x)) end,
-					A.bail)
-			end},
+			{types.str, types.int, function(b, s, i) byte(b, s, LoadInt31(i)) end},
 		}, A.bail)
 	end,
 })
@@ -1459,9 +1468,9 @@ builtin('select', {
 					A.bail(b)
 					return
 				end
-				local x = LoadInt(i)
-				b:If(And(Le(Int64(1), x), Le(x, Int64(0x7fffffff))), function(b)
-					local i0 = Sub(Wrap(x), Int(1))
+				local x = LoadInt31(i)
+				b:If(Le(Int(1), x), function(b)
+					local i0 = Sub(x, Int(1))
 					local res = {}
 					for r = 1, A.retc do
 						local at = Add(i0, Int(r - 1))
