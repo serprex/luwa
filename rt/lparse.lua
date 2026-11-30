@@ -1097,7 +1097,7 @@ for _, h in ipairs(held) do
 end
 
 -- Table fields. After a Field (its kind in L.k): pass 1 notes the kind, & if this table needs reordering;
--- positional ones are counted & emitted, the last one held
+-- keyed ones are counted for TblNew's size, positional ones are counted & emitted, the last one held
 local function tabspot(f, L)
 	pass1(f, function()
 		f:load(L.rec)
@@ -1108,7 +1108,10 @@ local function tabspot(f, L)
 	end)
 end
 local Fieldt = V('Field', nil, function(f, L)
-	f:store(L.k)
+	f:tee(L.k)
+	f:iff(function()
+		inc(f, L.nh)
+	end)
 	pass1(f, function()
 		f:load(L.rec)
 		f:refcast(M.ref(tabrec))
@@ -2586,10 +2589,15 @@ local G_ = {
 			f:eqz()
 			f:iff(function()
 				-- t = { n = number of varargs, ... }
-				op(f, bc.TblNew)
-				C.loadk(f, function() f:call(S'n') end)
+				-- room for n in the hash
+				f:i32(1 << 16)
+				f:call(C.tblnew)
+				f:drop()
 				op(f, bc.VargCount)
-				op(f, bc.TblAdd)
+				op(f, bc.TblAddK, function()
+					f:call(S'n')
+					f:call(C.konst)
+				end)
 				op(f, bc.AppendVarg, 0)
 				f:load(v)
 				f:refasnonnull()
@@ -2614,13 +2622,17 @@ local G_ = {
 			leave(f, L)
 		end),
 	}},
-	Table = P.rule{ locals = locs(I'line', I'key', I'na', I'r', I'k', Vl'rec', I'seen'), body = seq{
+	Table = P.rule{ locals = locs(I'line', I'key', I'na', I'nh', I'r', I'k', Vl'rec', I'seen', I'szat'),
+		body = seq{
 		act(function(f, L)
 			enter(f, L)
 			saveline(f, L)
 			tkey(f)
 			f:store(L.key)
-			op(f, bc.TblNew)
+			-- sized once the fields are counted, at the }
+			f:i32(0)
+			f:call(C.tblnew)
+			f:store(L.szat)
 			pass1(f, function()
 				f:call(C.newil)
 				f:call(C.newvl)
@@ -2663,6 +2675,7 @@ local G_ = {
 				forloop(f, function() f:i32(0) end, function() f:load(nf) end, 1, function(i)
 					ilnth(f, kinds, i)
 					f:iff(function()
+						inc(f, L.nh)
 						nth(f, spots, i)
 						f:call(gotospot)
 						call(f, 'Field')
@@ -2714,11 +2727,29 @@ local G_ = {
 				end),
 			},
 		},
+		act(function(f, L)
+			-- na | nh << 16, each at most 0xffff
+			local function cap(n)
+				f:load(n)
+				f:i32(0xffff)
+				f:load(n)
+				f:i32(0xffff)
+				f:ltu()
+				f:select()
+			end
+			f:load(L.szat)
+			cap(L.na)
+			cap(L.nh)
+			f:i32(16)
+			f:shl()
+			f:bor()
+			f:call(C.setarg)
+		end),
 		close('}', '{', line),
 		act(leave),
 	}},
 	-- a field: 1 for a keyed one, emitted, 0 for a positional one, left held for Table
-	Field = P.rule{ results = { i32 }, locals = locs(I'line', I'kind'), body = seq{
+	Field = P.rule{ results = { i32 }, locals = locs(I'line', I'kind', Vl'name'), body = seq{
 		act(function(f, L)
 			enter(f, L)
 			f:i32(1)
@@ -2730,12 +2761,17 @@ local G_ = {
 				f:drop()
 				op(f, bc.TblAdd)
 			end)},
-			when(namefield, seq{val(lex._ident, function(f)
-				C.loadk(f, function() f:loadg(cur.val) end)
-			end), '=', ExpOr, act(function(f)
+			-- the key is a const, so it can come after the value
+			when(namefield, seq{val(lex._ident, function(f, L)
+				f:loadg(cur.val)
+				f:store(L.name)
+			end), '=', ExpOr, act(function(f, L)
 				discharge(f, 1)
 				f:drop()
-				op(f, bc.TblAdd)
+				op(f, bc.TblAddK, function()
+					f:load(L.name)
+					f:call(C.konst)
+				end)
 			end)}),
 			seq{ExpOr, act(function(f, L)
 				f:i32(0)

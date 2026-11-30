@@ -18,7 +18,7 @@ local debug_getmetatable = func(function(f)
 	f:call(tmppush)
 end)
 
--- debug.setmetatable(v, mt): tables & strings only, mt must be a table or nil
+-- debug.setmetatable(v, mt): tables & strings only. mt must be a table or nil, else it raises
 local debug_setmetatable = func(function(f)
 	local ty = f:locals(i32)
 	f:i32(1)
@@ -32,7 +32,7 @@ local debug_setmetatable = func(function(f)
 	f:eqz()
 	f:band()
 	f:iff(function()
-		f:unreachable()
+		frame.raise(f)
 	end)
 	f:i32(0)
 	f:call(param)

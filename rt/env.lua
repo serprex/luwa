@@ -201,6 +201,10 @@ local initPrelude = func(R.tbl, function(f)
 	f:i32(0)
 	f:call(frame.param)
 	f:refcast(R.tbl)
+	f:i32(0)
+	f:call(frame.param)
+	f:refcast(R.tbl)
+	f:storeg(frame.genv)
 end)
 
 return {

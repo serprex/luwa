@@ -94,6 +94,8 @@ end
 local function SYS(name) return string.char(bc.Syscall, (assert(sysnum[name], name))) end
 local LOADPARAM0 = string.char(bc.LoadParam, 0, 0, 0, 0)
 local RET = string.char(bc.Return)
+-- A builtin written in microcode (microbc's builtins): its op, with 0 for where its params start
+local function MC(op) return string.char(op, 0, 0, 0, 0) end
 
 -- Every one byte string, for string.sub (see std's onebyte)
 for b = 0, 255 do
@@ -121,8 +123,8 @@ addStatics('float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file',
 	-- error messages
 	'invalid operation', 'cannot resume dead coroutine', 'cannot resume non-suspended coroutine',
 	'attempt to yield from outside a coroutine', 'bad argument #1 to resume (coroutine expected)',
-	'<no error object>', "bad argument #1 to 'type' (value expected)",
-	"bad argument #1 to 'select' (number expected)", "bad argument #1 to 'select' (index out of range)",
+	'<no error object>',
+	"bad argument #1 to 'select' (index out of range)",
 	-- runtime error kinds, given to the prelude's error function
 	'index', 'arith', 'bitwise', 'concat', 'compare', 'len', 'xpcall', 'defined', 'overflow', 'for',
 	'error in error handling',
@@ -139,13 +141,13 @@ addStatics('float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file',
 	{'_fn_set_info', 2, false, SYS'_fn_set_info' .. RET},
 	{'_fn_info', 1, false, SYS'_fn_info' .. RET},
 	{'_frame', 2, false, SYS'_frame' .. RET},
-	{'_seterrfns', 3, false, SYS'_seterrfns' .. RET},
-	{'rawget', 2, false, SYS'rawget' .. RET},
+	{'_seterrfns', 4, false, SYS'_seterrfns' .. RET},
+	{'rawget', 2, false, MC(bc.BRawget) .. RET},
 	{'rawset', 3, false, SYS'rawset' .. LOADPARAM0 .. RET},
-	{'rawequal', 2, false, SYS'rawequal' .. RET},
-	{'rawlen', 1, false, SYS'rawlen' .. RET},
+	{'rawequal', 2, false, MC(bc.BRawequal) .. RET},
+	{'rawlen', 1, false, MC(bc.BRawlen) .. RET},
 	{'select', 1, true, SYS'select' .. RET},
-	{'type', 0, true, SYS'type' .. RET},
+	{'type', 0, true, string.char(bc.BType) .. RET},
 	{'coro_create', 1, false, SYS'coro_create' .. RET},
 	{'coro_resume', 1, true, SYS'coro_resume' .. RET},
 	{'coro_yield', 0, true, SYS'coro_yield' .. RET},
@@ -153,10 +155,10 @@ addStatics('float', 'integer', 'normal', 'suspended', 'running', 'dead', 'file',
 	{'coro_status', 1, false, SYS'coro_status' .. RET},
 	{'debug_getmetatable', 1, false, SYS'debug_getmetatable' .. RET},
 	{'debug_setmetatable', 2, false, SYS'debug_setmetatable' .. LOADPARAM0 .. RET},
-	{'math_type', 1, false, SYS'math_type' .. RET},
-	{'math_abs', 1, false, SYS'math_abs' .. RET},
-	{'math_ceil', 1, false, SYS'math_ceil' .. RET},
-	{'math_floor', 1, false, SYS'math_floor' .. RET},
+	{'math_type', 1, false, MC(bc.BMathType) .. RET},
+	{'math_abs', 1, false, MC(bc.BMathAbs) .. RET},
+	{'math_ceil', 1, false, MC(bc.BMathCeil) .. RET},
+	{'math_floor', 1, false, MC(bc.BMathFloor) .. RET},
 	{'math_sin', 1, false, SYS'math_sin' .. RET},
 	{'math_cos', 1, false, SYS'math_cos' .. RET},
 	{'math_tan', 1, false, SYS'math_tan' .. RET},
