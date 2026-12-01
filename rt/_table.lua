@@ -895,9 +895,8 @@ local tbllen = func(R.tbl, i32, function(f, tab)
 	found(lo)
 end)
 
--- Pair after key (first pair when key is nil) whose value isn't nil. nil, nil past the last.
--- The array comes first, its keys are slot+1. Then the hash
--- TODO a key that isn't in the table should raise an error, it gives nil, nil for now
+-- Pair after key (first pair when key is nil) whose value isn't nil. nil, nil past the last,
+-- nil, key when key isn't in the table. The array comes first, its keys are slot+1. Then the hash
 local tblnext = func(R.tbl, V, { V, V }, function(f, tab, key)
 	local arr = f:locals(R.vals)
 	local i, n, cap, s, asz = f:locals(i32, 5)
@@ -928,7 +927,7 @@ local tblnext = func(R.tbl, V, { V, V }, function(f, tab, key)
 			f:i32(1)
 			f:shru()
 			f:store(cap)
-			-- probe for key's pair like tblget, then start after it. Keys are never removed, so it's there
+			-- probe for key's pair like tblget, then start after it. Keys are never removed, so a key next gave is there
 			f:load(key)
 			f:call(hash)
 			f:load(cap)
@@ -944,7 +943,7 @@ local tblnext = func(R.tbl, V, { V, V }, function(f, tab, key)
 					f:refisnull()
 					f:iff(function()
 						f:refnull(M.heap.eq)
-						f:refnull(M.heap.eq)
+						f:load(key)
 						f:ret()
 					end)
 					f:load(arr)

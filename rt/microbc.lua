@@ -332,6 +332,16 @@ mkMop('Box', {
 	arg = {'obj'},
 	out = 'obj',
 })
+-- Is a value nil or NaN, which can't be a table key
+local BadKey = mkMop('BadKey', {
+	arg = {'obj'},
+	out = 'i32',
+})
+-- Int compared with a float exactly, the atom is lt, le, gt or ge
+local CmpIF = mkMop('CmpIF', {
+	arg = {'i64', 'f64', 'atom'},
+	out = 'i32',
+})
 local ObjMetalessEq = mkMop('ObjMetalessEq', {
 	arg = {'obj', 'obj'},
 	out = 'i32',
@@ -427,7 +437,7 @@ mkMop('BinMeta', {
 	out = 'obj',
 })
 -- a[b] following __index tables. If it ends at an __index function,
--- that's the result & IdxSelf is what to call it with, otherwise IdxSelf is 0
+-- that's the result, IdxCalls is 1 & IdxSelf is what to call it with, otherwise IdxCalls is 0
 mkMop('IdxWalk', {
 	stmt = true,
 	arg = {'obj', 'obj'},
@@ -456,6 +466,11 @@ mkMop('NewIdxWalkI', {
 mkMop('IdxSelf', {
 	stmt = true,
 	out = 'obj',
+})
+-- 1 when IdxWalk ended at an __index function
+mkMop('IdxCalls', {
+	stmt = true,
+	out = 'i32',
 })
 -- Call a function with some args, its 1 result is pushed when it returns.
 -- First arg is the call type: 'norm', 'bool' to make the result true/false, or 'none' to keep no result.
@@ -548,6 +563,11 @@ local Floor = mkMop('Floor', GenericUnOp)
 local Ceil = mkMop('Ceil', GenericUnOp)
 -- Is a float in the range of an int (false for NaN)
 local FltFitsInt = mkMop('FltFitsInt', {
+	arg = {'f64'},
+	out = 'i32',
+})
+-- Does a float have an int value: a whole number in the range of an int
+local FltIsInt = mkMop('FltIsInt', {
 	arg = {'f64'},
 	out = 'i32',
 })
@@ -926,7 +946,7 @@ op(bc.Len, function(b)
 	}, function(b)
 		local h = b:MetaGet(a, Str('__len'))
 		b:If(Truthy(h),
-			function(b) b:CallMeta('norm', h, a) end,
+			function(b) b:CallMeta('norm', h, a, a) end,
 			function(b)
 				b:Typeck({a}, {
 					{types.tbl, function(b, t) b:Push(b:IntObjFromInt(b:LoadTblLen(t))) end},
@@ -956,7 +976,9 @@ op(bc.TblAdd, function(b)
 	local k = b:Pop()
 	-- always the table from TblNew
 	local t = As(b:Peek(), 'tbl')
-	b:TblSet(t, k, v)
+	b:If(BadKey(k),
+		function(b) b:Error('badkey', k) end,
+		function(b) b:TblSet(t, k, v) end)
 end)
 -- name = v in a constructor: the key is a const
 op(bc.TblAddK, function(b)
@@ -1044,7 +1066,16 @@ for _, v in ipairs{ {bc.CmpEq, PushBool}, {bc.JifEq, JumpIf}, {bc.JifNotEq, Jump
 	end
 end
 
-local function cmpop(code, cmp, metamethod, swap, res)
+-- int x cmp float y, & float x cmp int y as y flipped cmp x. As floats, big ints would round
+local function mixcmp(ord, x, y, xint)
+	local flip = { lt = 'gt', le = 'ge', gt = 'lt', ge = 'le' }
+	if xint then
+		return CmpIF(x, y, ord)
+	else
+		return CmpIF(y, x, flip[ord])
+	end
+end
+local function cmpop(code, cmp, metamethod, swap, res, ord)
 	op(code, function(b)
 		local y = b:Pop() -- top of stack is right operand
 		local x = b:Pop()
@@ -1059,10 +1090,10 @@ local function cmpop(code, cmp, metamethod, swap, res)
 				res(b, cmp(StrCmp(x, y), Int(0)))
 			end},
 			{types.int, types.float, function(b, x, y)
-				res(b, cmp(Int64Flt(LoadInt(x)), LoadFlt(y)))
+				res(b, mixcmp(ord, LoadInt(x), LoadFlt(y), true))
 			end},
 			{types.float, types.int, function(b, x, y)
-				res(b, cmp(LoadFlt(x), Int64Flt(LoadInt(y))))
+				res(b, mixcmp(ord, LoadFlt(x), LoadInt(y), false))
 			end},
 		}, function(b)
 			if swap then
@@ -1078,28 +1109,39 @@ local function cmpop(code, cmp, metamethod, swap, res)
 			local y = b:PopN(ty)
 			local x = b:PopN(tx)
 			if tx ~= ty then
-				x = tx == I and Int64Flt(x) or x
-				y = ty == I and Int64Flt(y) or y
+				res(b, mixcmp(ord, x, y, tx == I))
+			else
+				res(b, cmp(x, y))
 			end
-			res(b, cmp(x, y))
 		end)
 	end
 end
 for _, v in ipairs{ {'', PushBool}, {'Jif', JumpIf}, {'JifNot', JumpIfNot} } do
 	local pre, res = v[1], v[2]
-	cmpop(bc[pre == '' and 'CmpLe' or pre .. 'Le'], Le, '__le', false, res)
-	cmpop(bc[pre == '' and 'CmpLt' or pre .. 'Lt'], Lt, '__lt', false, res)
-	cmpop(bc[pre == '' and 'CmpGe' or pre .. 'Ge'], Ge, '__le', true, res)
-	cmpop(bc[pre == '' and 'CmpGt' or pre .. 'Gt'], Gt, '__lt', true, res)
+	cmpop(bc[pre == '' and 'CmpLe' or pre .. 'Le'], Le, '__le', false, res, 'le')
+	cmpop(bc[pre == '' and 'CmpLt' or pre .. 'Lt'], Lt, '__lt', false, res, 'lt')
+	cmpop(bc[pre == '' and 'CmpGe' or pre .. 'Ge'], Ge, '__le', true, res, 'ge')
+	cmpop(bc[pre == '' and 'CmpGt' or pre .. 'Gt'], Gt, '__lt', true, res, 'gt')
 end
 
-local function binmathop(code, floatlogic, intlogic, metamethod)
+-- zero is the error kind to raise for an int divided by 0, for // & %
+local function binmathop(code, floatlogic, intlogic, metamethod, zero)
+	-- push intlogic(x, y) using push, raising zero's error when y is 0
+	local function intop(b, x, y, push)
+		if zero then
+			b:If(Eq(y, Int64(0)),
+				function(b) b:Error(zero) end,
+				function(b) push(b, intlogic(x, y)) end)
+		else
+			push(b, intlogic(x, y))
+		end
+	end
 	op(code, function(b)
 		local y = b:Pop() -- top of stack is right operand
 		local x = b:Pop()
 		b:Typeck({x, y}, {
 			{types.int, types.int, function(b, x, y)
-				b:Push(NumObj(b, intlogic(LoadInt(x), LoadInt(y))))
+				intop(b, LoadInt(x), LoadInt(y), function(b, v) b:Push(NumObj(b, v)) end)
 			end},
 			{types.float, types.float, function(b, x, y)
 				b:Push(NumObj(b, floatlogic(LoadFlt(x), LoadFlt(y))))
@@ -1120,7 +1162,7 @@ local function binmathop(code, floatlogic, intlogic, metamethod)
 			local y = b:PopN(ty)
 			local x = b:PopN(tx)
 			if tx == I and ty == I then
-				b:PushN(intlogic(x, y))
+				intop(b, x, y, function(b, v) b:PushN(v) end)
 			else
 				b:PushN(floatlogic(tx == I and Int64Flt(x) or x, ty == I and Int64Flt(y) or y))
 			end
@@ -1139,31 +1181,52 @@ binmathop(bc.Div,
 		return Div(Int64Flt(a), Int64Flt(b))
 	end,
 	'__div')
-binmathop_mono(bc.IDiv, IDiv, '__idiv')
+binmathop(bc.IDiv, IDiv, IDiv, '__idiv', 'idivzero')
 binmathop(bc.Pow,
 	Pow,
 	function(a, b)
 		return Pow(Int64Flt(a), Int64Flt(b))
 	end,
 	'__pow')
-binmathop_mono(bc.Mod, Mod, '__mod')
+binmathop(bc.Mod, Mod, Mod, '__mod', 'modzero')
+-- Bitwise ops on ints, floats with an int value turn into ints. push(b, i64s...) runs once each float
+-- in xs is checked, objs are the operands boxed for the error when one has no int value
+local function bitints(b, xs, isf, objs, push)
+	local function step(b, i, ints)
+		if i > #xs then
+			push(b, table.unpack(ints))
+		elseif isf[i] then
+			b:If(FltIsInt(xs[i]),
+				function(b)
+					ints[i] = Flt64Int(xs[i])
+					step(b, i + 1, ints)
+				end,
+				function(b) b:Error('toint', table.unpack(objs(b))) end)
+		else
+			ints[i] = xs[i]
+			step(b, i + 1, ints)
+		end
+	end
+	step(b, 1, {})
+end
 local function binbitop(code, mop, metamethod)
 	op(code, function(b)
 		local y = b:Pop() -- top of stack is right operand
 		local x = b:Pop()
-		-- TODO assert floats are integer compatible
+		local function objs() return { x, y } end
+		local function push(b, xi, yi) b:Push(NumObj(b, mop(xi, yi))) end
 		b:Typeck({x, y}, {
 			{types.int, types.int, function(b, x, y)
 				b:Push(NumObj(b, mop(LoadInt(x), LoadInt(y))))
 			end},
 			{types.float, types.float, function(b, x, y)
-				b:Push(NumObj(b, mop(Flt64Int(LoadFlt(x)), Flt64Int(LoadFlt(y)))))
+				bitints(b, { LoadFlt(x), LoadFlt(y) }, { true, true }, objs, push)
 			end},
 			{types.int, types.float, function(b, x, y)
-				b:Push(NumObj(b, mop(LoadInt(x), Flt64Int(LoadFlt(y)))))
+				bitints(b, { LoadInt(x), LoadFlt(y) }, { false, true }, objs, push)
 			end},
 			{types.float, types.int, function(b, x, y)
-				b:Push(NumObj(b, mop(Flt64Int(LoadFlt(x)), LoadInt(y))))
+				bitints(b, { LoadFlt(x), LoadInt(y) }, { true, false }, objs, push)
 			end},
 		}, function(b)
 			MetaOr(b, b:BinMeta(x, y, Str(metamethod)), 'norm', 'bitwise', x, y)
@@ -1174,7 +1237,9 @@ local function binbitop(code, mop, metamethod)
 		top(code, { ty, tx }, function(b)
 			local y = b:PopN(ty)
 			local x = b:PopN(tx)
-			b:PushN(mop(tx == F and Flt64Int(x) or x, ty == F and Flt64Int(y) or y))
+			bitints(b, { x, y }, { tx == F, ty == F },
+				function(b) return { NumObj(b, x), NumObj(b, y) } end,
+				function(b, xi, yi) b:PushN(mop(xi, yi)) end)
 		end)
 	end
 end
@@ -1190,7 +1255,8 @@ op(bc.BNot, function(b)
 			b:Push(NumObj(b, BXor(LoadInt(a), Int64(-1))))
 		end},
 		{types.float, function(b, a)
-			b:Push(NumObj(b, BXor(Flt64Int(LoadFlt(a)), Int64(-1))))
+			bitints(b, { LoadFlt(a) }, { true }, function() return { a, a } end,
+				function(b, ai) b:Push(NumObj(b, BXor(ai, Int64(-1)))) end)
 		end},
 	}, function(b)
 		MetaOr(b, b:MetaGet(a, Str('__bnot')), 'norm', 'bitwise', a, a)
@@ -1199,7 +1265,8 @@ end)
 for _, t in ipairs{ I, F } do
 	top(bc.BNot, { t }, function(b)
 		local a = b:PopN(t)
-		b:PushN(BXor(t == F and Flt64Int(a) or a, Int64(-1)))
+		bitints(b, { a }, { t == F }, function(b) return { NumObj(b, a), NumObj(b, a) } end,
+			function(b, ai) b:PushN(BXor(ai, Int64(-1))) end)
 	end)
 end
 
@@ -1310,7 +1377,7 @@ op(bc.Idx, function(b)
 	end)
 	local v = b:IdxWalk(t, k)
 	local recv = b:IdxSelf()
-	b:If(Truthy(recv),
+	b:If(b:IdxCalls(),
 		function(b) b:CallMeta('norm', v, recv, k) end,
 		function(b) b:Push(v) end)
 end)
@@ -1322,7 +1389,7 @@ top(bc.Idx, { I }, function(b)
 	end)
 	local v = b:IdxWalkI(t, k)
 	local recv = b:IdxSelf()
-	b:If(Truthy(recv),
+	b:If(b:IdxCalls(),
 		function(b) b:CallMeta('norm', v, recv, NumObj(b, k)) end,
 		function(b) b:Push(v) end)
 end)
@@ -1502,18 +1569,20 @@ builtin('string_sub', {
 		}, A.bail)
 	end,
 })
--- table.unpack(t): t[1..#t], # being the raw length
+-- table.unpack(t): t[1..#t], # being the raw length. Only for a table without a metatable
 builtin('table_unpack', {
 	inline = { 1 },
 	body = function(b, A)
 		b:Typeck({A.arg(0)}, {
 			{types.tbl, function(b, t)
-				local n = b:LoadTblLen(t)
-				local res = {}
-				for r = 1, A.retc do
-					res[r] = Select(Le(Int(r), n), TblGetI(t, Int64(r)), Nil())
-				end
-				A.ret(b, res)
+				b:If(Truthy(Meta(t)), A.bail, function(b)
+					local n = b:LoadTblLen(t)
+					local res = {}
+					for r = 1, A.retc do
+						res[r] = Select(Le(Int(r), n), TblGetI(t, Int64(r)), Nil())
+					end
+					A.ret(b, res)
+				end)
 			end},
 		}, A.bail)
 	end,

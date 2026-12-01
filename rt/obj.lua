@@ -96,7 +96,7 @@ local eq = func(V, V, i32, function(f, a, b)
 	f:tee(tb)
 	f:ne()
 	f:iff(function()
-		-- int & float: compare as floats
+		-- int & float
 		f:load(ta)
 		f:load(tb)
 		f:bor()
@@ -114,10 +114,30 @@ local eq = func(V, V, i32, function(f, a, b)
 			f:store(a)
 			f:store(b)
 		end)
+		-- equal when the float is a whole number in int range with the int's value.
+		-- As floats, big ints would be equal to floats near them
+		local x = f:locals(f64)
 		fltval(f, b)
-		intval(f, a)
-		f:f64converts()
+		f:tee(x)
+		f:load(x)
+		f:floor()
 		f:eq()
+		f:load(x)
+		f:f64(-0x1p63)
+		f:ge()
+		f:band()
+		f:load(x)
+		f:f64(0x1p63)
+		f:lt()
+		f:band()
+		f:iff(i32, function()
+			intval(f, a)
+			f:load(x)
+			f:i64truncs()
+			f:eq()
+		end, function()
+			f:i32(0)
+		end)
 		f:ret()
 	end)
 	f:switch(function()
@@ -256,10 +276,82 @@ local hash = func(V, i32, function(f, o)
 	f:i32(0)
 end)
 
+-- Is v a key no table can hold: nil or NaN
+local badkey = func(V, i32, function(f, v)
+	local x = f:locals(f64)
+	f:load(v)
+	f:refisnull()
+	f:iff(function()
+		f:i32(1)
+		f:ret()
+	end)
+	f:load(v)
+	f:call(typeof)
+	f:i32(types.float)
+	f:ne()
+	f:iff(function()
+		f:i32(0)
+		f:ret()
+	end)
+	fltval(f, v)
+	f:tee(x)
+	f:load(x)
+	f:ne()
+end)
+
+-- Int i compared with float x without rounding i: x rounds to an int, toward the side that keeps the answer.
+-- hi & lo are the answer when x is past the int range above & below, NaN is always false
+local function cmpif(round, op, hi, lo)
+	return func(i64, f64, i32, function(f, i, x)
+		f:load(x)
+		f:load(x)
+		f:ne()
+		f:iff(function()
+			f:i32(0)
+			f:ret()
+		end)
+		f:load(x)
+		f:f64(0x1p63)
+		f:ge()
+		f:iff(function()
+			f:i32(hi)
+			f:ret()
+		end)
+		f:load(x)
+		f:f64(-0x1p63)
+		f:lt()
+		f:iff(function()
+			f:i32(lo)
+			f:ret()
+		end)
+		if op == 'lt' or op == 'le' then
+			f:load(i)
+			f:load(x)
+			f[round](f)
+			f:i64truncs()
+		else
+			f:load(x)
+			f[round](f)
+			f:i64truncs()
+			f:load(i)
+		end
+		f[op == 'lt' and 'lts' or op == 'le' and 'les' or op == 'gt' and 'lts' or 'les'](f)
+	end)
+end
+-- i < x, i <= x, i > x, i >= x
+local cmpifs = {
+	lt = cmpif('ceil', 'lt', 1, 0),
+	le = cmpif('floor', 'le', 1, 0),
+	gt = cmpif('floor', 'gt', 0, 1),
+	ge = cmpif('ceil', 'ge', 0, 1),
+}
+
 return {
 	truthy = truthy,
 	streq = streq,
 	eq = eq,
+	cmpifs = cmpifs,
+	badkey = badkey,
 	hash = hash,
 	hashi64 = hashi64,
 }

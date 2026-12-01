@@ -350,6 +350,7 @@ local label = M.struct({
 	{ i32, mut = true, name = 'count' },
 	{ i32, name = 'pc' },
 	{ i32, name = 'tbcn' },
+	{ i32, name = 'line' },
 }, { name = 'label' })
 local gotos = M.struct({
 	{ R.str, name = 'name' },
@@ -428,12 +429,12 @@ local scclose = func(function(f)
 			f:load(sc)
 			f:structget(scope, 'isfunc')
 			f:iff(function()
-				C.semerr(f, E.nolabel, function()
-					f:load(g)
-					f:structget(gotos, 'line')
-				end, function()
+				C.semerr(f, E.nolabel, curline, function()
 					f:load(g)
 					f:structget(gotos, 'name')
+				end, function()
+					f:load(g)
+					f:structget(gotos, 'line')
 				end)
 			end)
 		end, function()
@@ -1587,7 +1588,11 @@ local G_ = {
 							f:refcast(R.str)
 							f:call(streq)
 							f:iff(function()
-								C.semerr(f, E.label, function() line(f, L) end, function() f:load(L.s1) end)
+								C.semerr(f, E.label, function() line(f, L) end, function() f:load(L.s1) end, function()
+									nth(f, l, i)
+									f:refcast(M.ref(label))
+									f:structget(label, 'line')
+								end)
 							end)
 						end)
 						f:load(sc)
@@ -1606,6 +1611,7 @@ local G_ = {
 				scount(f)
 				pc(f)
 				fget(f, 'tbcn')
+				line(f, L)
 				f:structnew(label)
 				f:call(C.vlpush)
 				f:loadg(cursc)
