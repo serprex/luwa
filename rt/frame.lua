@@ -369,6 +369,8 @@ local argfn = M.global(V, true)
 -- idxerrfn(v, k [, val]) is what idxwalk & newidxwalk give to call when they can't go on, see idxfail.
 -- Also set by seterrfns
 local idxerrfn = M.global(V, true)
+-- hookfn(events) runs debug hooks, called by vm's hookstep. Also set by seterrfns
+local hookfn = M.global(V, true)
 -- set while unwinding with the result of an xpcall handler, so the handler isn't called again
 local nohandler = M.global(i32, true)
 
@@ -923,7 +925,7 @@ local idxseti = func(V, i64, V, V, function(f, a, k, c)
 	f:call(newidxwalk)
 end)
 
--- Push a frame. dotdotdot, locals & frame are filled in by setupframe
+-- Push a frame. dotdotdot, locals, frame & extra are filled in by setupframe
 local pushframe = func(i32, i32, i32, void, function(f, callty, base, retc)
 	local at = f:locals(i32)
 	local arr = f:locals(R.i32s)
@@ -938,7 +940,7 @@ local pushframe = func(i32, i32, i32, void, function(f, callty, base, retc)
 	-- results go where the function was
 	fwr(f, arr, at, 'retb', function() f:i32(-1) end)
 	fwr(f, arr, at, 'retc', function() f:load(retc) end)
-	for _, k in ipairs{'dotdotdot', 'locals', 'frame'} do
+	for _, k in ipairs{'dotdotdot', 'locals', 'frame', 'extra'} do
 		fwr(f, arr, at, k, function() f:i32(0) end)
 	end
 end)
@@ -990,6 +992,9 @@ end)
 
 -- Like C Lua, a value's __call can be another value with a __call, up to this many deep
 local MAXCALLCHAIN = 15
+-- A frame's extra is how many __call objects there are, with these bits added:
+-- the frame came from a tail call, & vm's hookstep has seen it start
+local TAILBIT, SEENBIT = 0x10000, 0x20000
 
 -- Finish the top frame, its function is at base-1
 local setupframe = func(function(f)
@@ -1758,7 +1763,7 @@ local dtail = func(V, i32, i32, i32, i32, function(f, fn, argc, at, base)
 			f:load(localc)
 			f:add()
 		end)
-		fwr(f, farr, at, 'extra', function() f:i32(0) end)
+		fwr(f, farr, at, 'extra', function() f:i32(TAILBIT) end)
 		f:i32(1)
 		f:ret()
 	end)
@@ -1802,6 +1807,11 @@ local tailcall = func(i32, i32, function(f, src)
 	f:call(setstacklen)
 	-- the function is at base-1 now, a functy, so setupframe goes straight to framefor
 	f:call(setupframe)
+	setf(f, 'extra', function()
+		getf(f, 'extra')
+		f:i32(TAILBIT)
+		f:bor()
+	end)
 	f:i32(0)
 end)
 
@@ -2188,6 +2198,32 @@ throw = func(V, i32, function(f, msg)
 					f:i32(0)
 					f:ret()
 				end)
+				-- nothing catches it in a coroutine: it dies with its frames as they are, so debug.traceback
+				-- shows where the error was, like C Lua
+				f:load(ty)
+				f:i32(calltypes.init)
+				f:eq()
+				f:iff(function()
+					f:loadg(oluastack)
+					f:structget(coro, 'caller')
+					f:refisnull()
+					f:eqz()
+					f:iff(function()
+						f:loadg(oluastack)
+						f:load(msg)
+						f:structset(coro, 'err')
+						f:load(msg)
+						f:call(tmppush)
+						f:i32(0)
+						f:call(stacklen)
+						f:i32(1)
+						f:sub()
+						f:i32(1)
+						f:i32(corostate.dead)
+						f:call(coroback)
+						f:ret()
+					end)
+				end)
 				-- too many errors in handlers, or nothing more to look at: unwind
 				f:load(ty)
 				f:i32(calltypes.prot)
@@ -2456,7 +2492,10 @@ local retframe = func(i32, function(f)
 				f:i32(-1)
 				f:ret()
 			end)
-			-- a coroutine finished: its resume returns true & the results
+			-- a coroutine finished: its resume returns true & the results. It has no frames left
+			f:loadg(gframes)
+			f:i32(0)
+			f:structset(alloc.frames, 'len')
 			f:i32(1)
 			f:load(e)
 			f:load(len)
@@ -2761,6 +2800,9 @@ return {
 	tbcfn = tbcfn,
 	argfn = argfn,
 	idxerrfn = idxerrfn,
+	hookfn = hookfn,
+	TAILBIT = TAILBIT,
+	SEENBIT = SEENBIT,
 	badargs = badargs,
 	raise = raise,
 	raised = raised,

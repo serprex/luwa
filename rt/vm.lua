@@ -353,6 +353,7 @@ local function mkcgctx(f, L)
 		frees = { r = L.frees },
 		fn = { r = L.fn },
 		budget = { r = L.budget },
+		hooked = L.hooked,
 	}
 end
 local function genOp(ctx, op, blk)
@@ -735,15 +736,17 @@ defMop('SetPc', function(mop, ctx)
 				f:i32(0)
 				f:ret()
 			end)
-			-- go to the JIT'd code once there is some, it can start at any op
-			f:load(ctx.fn.r)
-			f:call(hotcode)
-			f:refisnull()
-			f:eqz()
-			f:iff(function()
-				setf(f, 'pc', function() f:load(r.r) end)
-				f:br(ctx.reload)
-			end)
+			-- go to the JIT'd code once there is some, it can start at any op. hookeval runs none
+			if not ctx.hooked then
+				f:load(ctx.fn.r)
+				f:call(hotcode)
+				f:refisnull()
+				f:eqz()
+				f:iff(function()
+					setf(f, 'pc', function() f:load(r.r) end)
+					f:br(ctx.reload)
+				end)
+			end
 		end)
 		f:load(r.r)
 		f:store(ctx.pc.r)
@@ -1676,6 +1679,7 @@ defMop('Syscall', function(mop, ctx)
 			_gccount = require('gc').gccount,
 			_tblnew = std.tblnew,
 			_udnew = std.udnew,
+			_hook = { sw = std.hook },
 			_random = function()
 				f:call(rt.random)
 				f:call(alloc.newf64)
@@ -1734,7 +1738,197 @@ defMop('Syscall', function(mop, ctx)
 	end)
 end)
 
-local eval = func(i32, function(f)
+-- debug.sethook. Event bits, as in a coro's hookmask & what hookstep gives the prelude's hookfn.
+-- VRET comes with RET when the op returns the varargs, which aren't on the stack yet
+local HCALL, HRET, HLINE, HCOUNT, HVRET = 1, 2, 4, 8, 16
+-- A coro with a hook mask runs in hookeval, a copy of eval that calls this before each op of the top frame,
+-- which runs fn & is at pc. Gives the events due: call at a frame's first op, return at a return op,
+-- & in functions from load (their info is a table) line at each op & count when the coro's hookleft runs out.
+-- The prelude's hookfn works out which to show.
+-- None while a hook runs: hookn is the frames' length when hookfn was called, the hook's frames are past it.
+-- When hookfn is done it makes hookn -1-n: once it has returned, the op it was called before runs without being
+-- checked again.
+-- Gives -2 to run the op, else calls hookfn(events) & gives the pc to run next, like a frame helper
+local hookstep = func(i32, i32, R.functy, i32, function(f, pc, op, fn)
+	local co = f:locals(R.coro)
+	local n, hn, mask, ev, left = f:locals(i32, 5)
+	local function addev(bits)
+		f:load(ev)
+		f:i32(bits)
+		f:bor()
+		f:store(ev)
+	end
+	local function goon()
+		f:i32(-2)
+		f:ret()
+	end
+	f:loadg(gframes)
+	f:structget(frames, 'len')
+	f:store(n)
+	f:loadg(oluastack)
+	f:tee(co)
+	f:structget(coro, 'hookn')
+	f:tee(hn)
+	f:i32(alloc.NOHOOK)
+	f:ne()
+	f:iff(function()
+		f:load(hn)
+		f:i32(0)
+		f:ges()
+		f:iff(function()
+			-- a hook is running, or an error left it
+			f:load(n)
+			f:load(hn)
+			f:gts()
+			f:iff(goon)
+			f:load(co)
+			f:i32(alloc.NOHOOK)
+			f:structset(coro, 'hookn')
+		end, function()
+			-- hookfn is done: none till it has returned, then skip the op it ran before
+			f:i32(-1)
+			f:load(hn)
+			f:sub()
+			f:tee(hn)
+			f:load(n)
+			f:lts()
+			f:iff(goon)
+			f:load(co)
+			f:i32(alloc.NOHOOK)
+			f:structset(coro, 'hookn')
+			f:load(hn)
+			f:load(n)
+			f:eq()
+			f:iff(goon)
+		end)
+	end)
+	f:loadg(frame.hookfn)
+	f:refisnull()
+	f:iff(goon)
+	f:load(co)
+	f:structget(coro, 'hookmask')
+	f:store(mask)
+	f:load(fn)
+	f:structget(functy, 'info')
+	f:call(typeof)
+	f:i32(types.tbl)
+	f:eq()
+	f:iff(function()
+		f:load(mask)
+		f:i32(HCOUNT)
+		f:band()
+		f:eqz()
+		f:eqz()
+		-- ops C Lua has no instruction for don't count: reading & writing locals, which are its registers, & boxing
+		f:load(op)
+		f:i32(64)
+		f:ltu()
+		f:iff(i32, function()
+			local m = 0
+			for _, o in ipairs{ ops.LoadLocal, ops.LoadParam, ops.LoadParamBox, ops.LoadLocalBox, ops.BoxParam,
+					ops.BoxLocal, ops.StoreLocal, ops.StoreParam } do
+				assert(o < 64)
+				m = m | 1 << o
+			end
+			f:i64(m)
+			f:load(op)
+			f:i64extendu()
+			f:shru()
+			f:i32wrap()
+			f:i32(1)
+			f:band()
+		end, function()
+			f:i32(0)
+		end)
+		f:eqz()
+		f:band()
+		f:iff(function()
+			f:load(co)
+			f:load(co)
+			f:structget(coro, 'hookleft')
+			f:i32(1)
+			f:sub()
+			f:tee(left)
+			f:i32(0)
+			f:les()
+			f:iff(i32, function()
+				addev(HCOUNT)
+				f:load(co)
+				f:structget(coro, 'hookcount')
+			end, function()
+				f:load(left)
+			end)
+			f:structset(coro, 'hookleft')
+		end)
+		f:load(mask)
+		f:i32(HLINE)
+		f:band()
+		f:load(ev)
+		f:bor()
+		f:store(ev)
+	end)
+	-- a frame's first op. SEENBIT keeps a jump back to pc 0 from counting
+	f:load(mask)
+	f:i32(HCALL)
+	f:band()
+	f:load(pc)
+	f:eqz()
+	f:band()
+	f:iff(function()
+		getf(f, 'extra')
+		f:i32(frame.SEENBIT)
+		f:band()
+		f:eqz()
+		f:iff(function()
+			setf(f, 'extra', function()
+				getf(f, 'extra')
+				f:i32(frame.SEENBIT)
+				f:bor()
+			end)
+			addev(HCALL)
+		end)
+	end)
+	f:load(mask)
+	f:i32(HRET)
+	f:band()
+	f:iff(function()
+		f:load(op)
+		f:i32(ops.Return)
+		f:eq()
+		f:iff(function()
+			addev(HRET)
+		end)
+		f:load(op)
+		f:i32(ops.ReturnVarg)
+		f:eq()
+		f:iff(function()
+			addev(HRET | HVRET)
+		end)
+	end)
+	f:load(ev)
+	f:eqz()
+	f:iff(goon)
+	f:load(co)
+	f:load(n)
+	f:structset(coro, 'hookn')
+	f:loadg(frame.hookfn)
+	f:call(tmppush)
+	f:load(ev)
+	f:refi31()
+	f:call(tmppush)
+	f:i32(1)
+	f:i32(calltypes.norm)
+	f:i32(0)
+	f:load(pc)
+	f:call(frame.callmeta)
+end)
+
+-- The interpreter. hooked makes hookeval, which runs hooks & never JIT'd code.
+-- Each switches to the other when it reads a frame & the running coro's hook mask says to,
+-- passing on its budget in evalbudget. 0 when the host starts eval
+local eval, hookeval
+local evalbudget = M.global(i32, true)
+local function mkeval(hooked) return func(i32, function(f)
 	local base, locbase, pc, at = f:locals(i32, 4)
 	local bc = f:locals(R.bytes)
 	local consts, frees = f:locals(R.vals, 2)
@@ -1745,7 +1939,7 @@ local eval = func(i32, function(f)
 
 	local L = {
 		base = base, locbase = locbase, bc = bc, pc = pc, consts = consts, frees = frees, fn = fn,
-		budget = budget,
+		budget = budget, hooked = hooked,
 	}
 	local ctx = mkcgctx(f, L)
 
@@ -1784,11 +1978,20 @@ local eval = func(i32, function(f)
 	local jr = f:locals(i32)
 	-- 1 when JIT code gave back 3: run the top frame here until it switches frames or jumps back
 	local nojit = f:locals(i32)
+	-- hookstep's result
+	local hk = f:locals(i32)
 	-- the host started this, so nothing is on the wasm stack: a safe time for gc.lua to collect
 	f:call(require('gc').autogc)
 	-- in bytes of bytecode
-	f:i32(0x40000)
-	f:store(budget)
+	f:loadg(evalbudget)
+	f:tee(budget)
+	f:eqz()
+	f:iff(function()
+		f:i32(0x40000)
+		f:store(budget)
+	end)
+	f:i32(0)
+	f:storeg(evalbudget)
 	f:i32(0)
 	f:storeg(frame.jitdepth)
 	f:i32(0x10000)
@@ -1797,6 +2000,16 @@ local eval = func(i32, function(f)
 		-- ops that switch frames come back here. Other ops leave the frame alone,
 		-- so its fields stay in locals & pc is only saved in the frame when leaving
 		ctx.reload = reload
+		f:loadg(oluastack)
+		f:structget(coro, 'hookmask')
+		if hooked then
+			f:eqz()
+		end
+		f:iff(function()
+			f:load(budget)
+			f:storeg(evalbudget)
+			f:retcall(hooked and eval or hookeval)
+		end)
 		-- a frame switch costs about as much as a few ops. pc is in the frame already
 		f:load(budget)
 		f:i32(8)
@@ -1832,49 +2045,68 @@ local eval = func(i32, function(f)
 		f:structget(functy, 'frees')
 		f:store(frees)
 
-		-- run the function's JIT'd code if it has some, else count towards making it
-		f:load(fn)
-		f:call(hotcode)
-		f:tee(code)
-		f:refisnull()
-		f:eqz()
-		f:load(nojit)
-		f:eqz()
-		f:band()
-		f:iff(function()
-			f:load(base)
-			f:load(locbase)
-			f:load(pc)
-			f:load(bc)
-			f:load(consts)
-			f:load(frees)
-			pushnoargs(f)
-			f:load(code)
-			f:callref(alloc.jitfty)
-			f:tee(jr)
-			f:i32(3)
-			f:eq()
+		if not hooked then
+			-- run the function's JIT'd code if it has some, else count towards making it
+			f:load(fn)
+			f:call(hotcode)
+			f:tee(code)
+			f:refisnull()
+			f:eqz()
+			f:load(nojit)
+			f:eqz()
+			f:band()
 			f:iff(function()
-				-- the JIT'd code can't start at the top frame's pc, see jit.lua
-				f:i32(1)
-				f:store(nojit)
+				f:load(base)
+				f:load(locbase)
+				f:load(pc)
+				f:load(bc)
+				f:load(consts)
+				f:load(frees)
+				pushnoargs(f)
+				f:load(code)
+				f:callref(alloc.jitfty)
+				f:tee(jr)
+				f:i32(3)
+				f:eq()
+				f:iff(function()
+					-- the JIT'd code can't start at the top frame's pc, see jit.lua
+					f:i32(1)
+					f:store(nojit)
+					f:br(reload)
+				end)
+				f:load(jr)
+				f:iff(function()
+					-- main returned, or out of budget. pc is in the frame already
+					f:load(jr)
+					f:i32(1)
+					f:eq()
+					f:ret()
+				end)
+				-- it switched frames
 				f:br(reload)
 			end)
-			f:load(jr)
-			f:iff(function()
-				-- main returned, or out of budget. pc is in the frame already
-				f:load(jr)
-				f:i32(1)
-				f:eq()
-				f:ret()
-			end)
-			-- it switched frames
-			f:br(reload)
-		end)
-		f:i32(0)
-		f:store(nojit)
+			f:i32(0)
+			f:store(nojit)
+		end
 
 		f:loop(function(loop)
+			if hooked then
+				f:load(pc)
+				f:load(bc)
+				f:load(pc)
+				f:arrayget(bytes, false)
+				f:load(fn)
+				f:call(hookstep)
+				f:tee(hk)
+				f:i32(-2)
+				f:ne()
+				f:iff(function()
+					f:load(hk)
+					f:store(pc)
+					setf(f, 'pc', function() f:load(pc) end)
+					f:br(reload)
+				end)
+			end
 			f:switch(function(scopes)
 				-- switch bc[pc++]
 				f:load(bc)
@@ -1889,7 +2121,8 @@ local eval = func(i32, function(f)
 	end)
 	-- eval only leaves by return
 	f:unreachable()
-end)
+end) end
+eval, hookeval = mkeval(false), mkeval(true)
 
 -- The JIT's pieces of code. Each op's microcode built like eval's,
 -- in a function of the JIT module jm, which imports what it uses from rt.
@@ -3169,5 +3402,6 @@ return {
 	calltypes = calltypes,
 	init = init,
 	eval = eval,
+	hookeval = hookeval,
 	jitpieces = jitpieces,
 }
