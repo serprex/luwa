@@ -2428,12 +2428,67 @@ function warn(msg, ...)
 	end
 end
 
--- The wasm engine owns the GC, so this only answers like Lua would
-local gcopts = { collect = 0, stop = 0, restart = 0, count = 0.0, step = true, isrunning = true }
+local _warn = warn
+local gcsync, gccollect = _luwa.gcsync, _luwa.gc
+-- set below, once stackof is
+local cleardead
+-- The wasm engine frees memory, but which objects are unreachable is worked out by rt/gc.lua, for weak tables & __gc.
+-- true while __gc runs. collectgarbage does nothing then, like C Lua's
+local infin = false
+-- Run the __gc of each object in fin. Errors in them become warnings
+local function runfin(fin)
+	infin = true
+	for i = 1, #fin do
+		local o = fin[i]
+		local mt = debug_getmetatable(o)
+		local gc = mt and _rawget(mt, '__gc')
+		if gc ~= nil then
+			local ok, e = _pcall(gc, o)
+			if not ok then
+				_warn('error in __gc (' .. (_type(e) == 'string' and e or 'error object is not a string') .. ')')
+			end
+		end
+	end
+	infin = false
+end
+-- A full collect, then the __gc of each object it found unreachable
+local function fullgc()
+	gcsync()
+	cleardead()
+	local fin = gccollect()
+	if fin then
+		runfin(fin)
+	end
+end
+-- for collects the runtime starts on its own, unless collectgarbage'stop'
+local gcstopped = false
+_luwa.gcfn(function()
+	if not gcstopped and not infin then
+		fullgc()
+	end
+end)
+local gccount = _luwa.gccount
+
+-- Other options only answer like Lua would
+local gcopts = { collect = 0, stop = 0, restart = 0, step = true }
 local gcmode = 'incremental'
 local gcparams = { minormul = 20, majorminor = 50, minormajor = 70, pause = 200, stepmul = 200, stepsize = 13 }
 function collectgarbage(opt, name, value)
 	opt = opt or 'collect'
+	if infin then
+		return false
+	end
+	if opt == 'collect' or opt == 'step' then
+		fullgc()
+		return gcopts[opt]
+	elseif opt == 'stop' or opt == 'restart' then
+		gcstopped = opt == 'stop'
+		return 0
+	elseif opt == 'isrunning' then
+		return not gcstopped
+	elseif opt == 'count' then
+		return gccount()
+	end
 	-- changing mode gives the mode before
 	if opt == 'incremental' or opt == 'generational' then
 		local prev = gcmode
@@ -2545,6 +2600,36 @@ local function threadlevels(co)
 		return list, 4
 	end
 	return stackof(co), 1
+end
+
+-- Each local has its own slot, which keeps its last value after the local goes out of scope.
+-- Before a collect, nil the slots of the running coro's locals that are out of scope, so the collect doesn't reach them.
+-- A captured local's box is left as is, closures still share it
+-- Slots no local is named for, like a for loop's state, stay. A frame's pc is after its current op, or for a frame
+-- autogc stopped, the op it carries on at, so a local starting at pc counts as in scope too
+local gcslot = _luwa.slot
+function cleardead()
+	local list = stackof(nil)
+	for i = 1, #list do
+		local fr = list[i]
+		local info = fr.base and fn_info(fr.fn)
+		local lv = info and info.locvars
+		if lv then
+			local pc, live = fr.pc, {}
+			for j = 1, #lv do
+				local v = lv[j]
+				if not v[2] and v[4] <= pc and pc <= v[5] then
+					live[v[3]] = true
+				end
+			end
+			for j = 1, #lv do
+				local v = lv[j]
+				if not v[2] and not live[v[3]] then
+					gcslot(nil, fr.base + fr.lo + v[3], 2, nil)
+				end
+			end
+		end
+	end
 end
 
 -- Line of the op before pc, -1 if unknown. A frame's pc is just after its current op

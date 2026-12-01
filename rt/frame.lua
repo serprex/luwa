@@ -1231,6 +1231,7 @@ local makeclosure = func(V, i32, V, function(f, protov, n)
 
 	f:i32(types.functy)
 	f:call(nextid)
+	f:i32(0)
 	f:load(proto)
 	f:structget(functy, 'isdotdotdot', false)
 	f:load(proto)

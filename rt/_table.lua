@@ -1,6 +1,7 @@
 -- A table has an array part & a hash part. Keys 1..asize live in arr[k-1], arr can be longer than asize.
 -- Setting nil in the array leaves a hole. Other keys go in hash, which holds pairs: key at 2i, value at 2i+1.
 -- Open addressing, probing forward. Keys are never removed, setting nil leaves the key.
+-- A collect can replace a weak key no one else has with gc.lua's dead key, which equals nothing.
 -- The hash never has a non nil value for key asize+1: setting that key appends to the array instead,
 -- & each append moves the next key over from the hash
 local M = require 'make'

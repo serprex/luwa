@@ -45,8 +45,10 @@ local vec = M.struct({
 	{ i8, name = 'type' },
 	{ M.ref(vals), name = 'arr' },
 }, { name = 'vec', super = obj })
--- Objects hashed by identity get an id, wasm has no addresses
-local idobj = M.struct({ { i8, name = 'type' }, { i32, name = 'id' } }, { name = 'idobj', super = obj, final = false })
+-- Objects hashed by identity get an id, wasm has no addresses.
+-- mark is for gc.lua: the collect that last reached it, times 2, plus 1 when it's waiting for its __gc
+local idobj = M.struct({ { i8, name = 'type' }, { i32, name = 'id' }, { i32, mut = true, name = 'mark' } },
+	{ name = 'idobj', super = obj, final = false })
 -- hash holds key, value pairs, hlen counts used pairs. Keys 1..asize live in arr[k-1] instead,
 -- arr can be longer than asize. len is the last length # found, a hint for the next one.
 -- noflags has a bit per metamethod name (frame.metabits), set when this table, as a metatable,
@@ -55,6 +57,7 @@ local tbl = M.struct(nil, { name = 'tbl', super = idobj })
 tbl:define{
 	{ i8, name = 'type' },
 	{ i32, name = 'id' },
+	{ i32, mut = true, name = 'mark' },
 	{ i32, mut = true, name = 'len' },
 	{ i32, mut = true, name = 'hlen' },
 	{ i32, mut = true, name = 'noflags' },
@@ -82,6 +85,7 @@ local jitcell = M.struct({
 local functy = M.struct({
 	{ i8, name = 'type' },
 	{ i32, name = 'id' },
+	{ i32, mut = true, name = 'mark' },
 	{ i8, mut = true, name = 'isdotdotdot' },
 	{ M.refnull(bytes), mut = true, name = 'bc' },
 	{ M.refnull(vals), mut = true, name = 'consts' },
@@ -105,6 +109,7 @@ local coro = M.struct(nil, { name = 'coro', super = idobj })
 coro:define{
 	{ i8, name = 'type' },
 	{ i32, name = 'id' },
+	{ i32, mut = true, name = 'mark' },
 	{ i8, mut = true, name = 'state' },
 	{ M.refnull(coro), mut = true, name = 'caller' },
 	{ M.refnull(stack), mut = true, name = 'stack' },
@@ -282,6 +287,7 @@ local newtbl = func(M.ref(tbl), function(f)
 	f:i32(0)
 	f:i32(0)
 	f:i32(0)
+	f:i32(0)
 	-- 4 pairs
 	f:i32(8)
 	f:arraynewdefault(vals)
@@ -323,6 +329,7 @@ local newtblsz = func(i32, M.ref(tbl), function(f, sz)
 	f:i32(0)
 	f:i32(0)
 	f:i32(0)
+	f:i32(0)
 	f:load(cap)
 	f:i32(1)
 	f:shl()
@@ -350,6 +357,7 @@ local newfunc = func(M.ref(functy), function(f)
 	f:i32(types.functy)
 	f:call(nextid)
 	f:i32(0)
+	f:i32(0)
 	f:refnull(bytes)
 	f:refnull(vals)
 	f:refnull(vals)
@@ -376,6 +384,7 @@ end)
 local newcoro = func(M.ref(coro), function(f)
 	f:i32(types.coro)
 	f:call(nextid)
+	f:i32(0)
 	f:i32(corostate.wait)
 	f:refnull(coro)
 	f:refnull(stack)

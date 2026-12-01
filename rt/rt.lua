@@ -138,7 +138,7 @@ addStatics('', 'float', 'integer', 'normal', 'suspended', 'running', 'dead', 'fi
 	'vec_new', 'random', 'objid', 'sub', 'reinterp', 'host', 'unpack',
 	'fn_new', 'fn_set_localc', 'fn_set_paramc', 'fn_set_isdotdotdot',
 	'fn_set_bc', 'fn_set_frees', 'fn_set_consts', 'fn_set_info', 'fn_info', 'frame', 'seterrfns', 'upvalid', 'upval', 'fdepth', 'slot',
-	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corokill', 'coroexit', 'fn_get')
+	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corokill', 'coroexit', 'fn_get', 'gcsync', 'gc', 'gcfn', 'gccount', '__gc')
 -- builtins, then the prelude's functions. A 2nd call, as Lua's limit of 255 registers counts each arg
 addStatics({'error', 2, false, SYS'error'},
 	{'next', 2, false, SYS'next' .. RET},
@@ -210,6 +210,10 @@ addStatics({'error', 2, false, SYS'error'},
 	{'_corokill', 1, false, SYS'_corokill' .. RET},
 	{'_coroexit', 3, false, SYS'_coroexit' .. RET},
 	{'_fn_get', 2, false, SYS'_fn_get' .. RET},
+	{'_gcsync', 0, false, SYS'_gcsync' .. RET},
+	{'_gc', 0, false, SYS'_gc' .. RET},
+	{'_gcfn', 1, false, SYS'_gcfn' .. RET},
+	{'_gccount', 0, false, SYS'_gccount' .. RET},
 	(BOOTRT or doboot)())
 
 local blobdata = M.passivedata(blob)
@@ -244,6 +248,7 @@ local initstatics = func(function(f)
 			f:i32(types.functy)
 			-- static functions get ids below 0, so they never clash with nextid's
 			f:i32(idx - #statics - 1)
+			f:i32(0)
 			f:i32(isdotdotdot and 1 or 0)
 			f:i32(off)
 			f:i32(len)
