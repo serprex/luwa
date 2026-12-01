@@ -63,4 +63,5 @@ return {
 	'_compile',
 	'_corokill',
 	'_coroexit',
+	'_fn_get',
 }

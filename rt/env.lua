@@ -168,7 +168,8 @@ local initPrelude = func(R.tbl, function(f)
 		GS.gsub, GF._gsub,
 		GS.find, GF._find,
 		GS.corokill, GF._corokill,
-		GS.coroexit, GF._coroexit)
+		GS.coroexit, GF._coroexit,
+		GS.fn_get, GF._fn_get)
 
 	addmod(GS.coroutine,
 		GS.create, GF.coro_create,
