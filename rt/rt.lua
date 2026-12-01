@@ -1,6 +1,7 @@
 -- Globals, imports, and the static objects: strings, numbers & functions the runtime and prelude need.
--- Statics are made by initstatics (run by genesis) from passive data, each one goes in its own global.
--- GS[s] / GN.integer[pack] / GN.float[pack] / GF[name] are those globals
+-- Statics are made by initstatics (run by genesis) from passive data into the ostatics array.
+-- GS[s] / GN.integer[pack] / GN.float[pack] / GF[name] are globals for them, which initstatics sets
+-- for the ones wasm code uses
 local M = require 'make'
 local func, global = M.func, M.global
 local importfunc = M.importfunc
@@ -33,22 +34,21 @@ local function doboot()
 	return table.unpack(require('bootrt')('./rt/prelude.lua'))
 end
 
--- Static object list, in creation order: { kind, global, data... }
+-- Static object list, in creation order: { kind, global, data... }. Static i's index in ostatics is i-1
 local statics = {}
--- All string & bytecode bytes, a passive data segment
+-- All string & bytecode bytes in static order, a passive data segment
 local blob = {}
 local function addbytes(s)
-	local off = #blob
 	for j = 1, #s do
 		blob[#blob+1] = s:byte(j)
 	end
-	return off
 end
 local function addString(s)
 	if not GS[s] then
 		local g = global(R.str, true)
 		GS[s] = g
-		statics[#statics+1] = { 'str', g, addbytes(s), #s }
+		addbytes(s)
+		statics[#statics+1] = { 'str', g, s }
 	end
 	return GS[s]
 end
@@ -85,7 +85,8 @@ local function addStatics(...)
 					consts[j] = assert(s[5][j](), 'Got falsy value from consts')
 				end
 			end
-			statics[#statics+1] = { 'fn', g, s[2], s[3], addbytes(s[4]), #s[4], consts, s[6] or 0 }
+			addbytes(s[4])
+			statics[#statics+1] = { 'fn', g, s[2], s[3], #s[4], consts, s[6] or 0 }
 		end
 	end
 end
@@ -221,57 +222,235 @@ addStatics({'error', 2, false, SYS'error'},
 
 local blobdata = M.passivedata(blob)
 
--- Make every static object & put it in its global
-local initstatics = func(function(f)
-	for idx, s in ipairs(statics) do
-		local kind, g = s[1], s[2]
-		if kind == 'str' then
-			f:i32(types.str)
-			f:i32(0)
-			f:i32(s[3])
-			f:i32(s[4])
-			f:arraynewdata(bytes, blobdata)
-			f:i32(0)
-			f:structnew(str)
-		elseif kind == 'integer' then
-			if s[3] >= -0x40000000 and s[3] < 0x40000000 then
-				f:i32(s[3])
+-- statics[1..256] are the one byte strings, so ostatics can be _string's onebyte
+for b = 0, 255 do
+	assert(statics[b+1][3] == string.char(b))
+end
+
+-- Every static object, static i at index i-1. Made by initstatics
+local ostatics = global(R.vals, true)
+
+-- The static table: words describing each static, in creation order, each a LEB128 u32.
+-- The first word's low 3 bits are the kind, see stag. Strings & bytecode take their bytes from blob in
+-- order, so a blob offset is the sum of the lengths before it.
+--   str: tag | len << 3
+--   i31: tag, value
+--   int, float: tag, low 32 bits, high 32 bits
+--   fn: tag | const count << 3, isdotdotdot, bytecode length, each const's index in ostatics, localc, paramc
+local stag = { str = 0, i31 = 1, int = 2, float = 3, fn = 4 }
+local staticidx = {}
+local words = {}
+local function word(x)
+	words[#words+1] = x
+end
+for idx, s in ipairs(statics) do
+	local kind = s[1]
+	staticidx[s[2]] = idx - 1
+	if kind == 'str' then
+		word(stag.str | #s[3] << 3)
+	elseif kind == 'integer' and s[3] >= -0x40000000 and s[3] < 0x40000000 then
+		word(stag.i31)
+		word(s[3])
+	elseif kind == 'integer' or kind == 'float' then
+		local bin = kind == 'integer' and string.pack('<i8', s[3]) or string.pack('<d', s[3])
+		word(kind == 'integer' and stag.int or stag.float)
+		word(string.unpack('<i4', bin))
+		word(string.unpack('<i4', bin, 5))
+	else
+		local paramc, isdotdotdot, len, consts, localc = s[3], s[4], s[5], s[6], s[7]
+		word(stag.fn | (consts and #consts or 0) << 3)
+		word(isdotdotdot and 1 or 0)
+		word(len)
+		for j = 1, consts and #consts or 0 do
+			word(assert(staticidx[consts[j]], 'const made after its function'))
+		end
+		word(localc)
+		word(paramc)
+	end
+end
+local wordbytes = {}
+for _, w in ipairs(words) do
+	w = w & 0xffffffff
+	while w >= 0x80 do
+		wordbytes[#wordbytes+1] = w & 0x7f | 0x80
+		w = w >> 7
+	end
+	wordbytes[#wordbytes+1] = w
+end
+local tabledata = M.passivedata(wordbytes)
+
+-- Read the LEB128 word at pos in tab, gives it & the pos after it
+local readword = func(R.bytes, i32, { i32, i32 }, function(f, tab, pos)
+	local r, sh, b = f:locals(i32, 3)
+	f:loop(function(loop)
+		f:load(tab)
+		f:load(pos)
+		f:arrayget(bytes, false)
+		f:tee(b)
+		f:i32(0x7f)
+		f:band()
+		f:load(sh)
+		f:shl()
+		f:load(r)
+		f:bor()
+		f:store(r)
+		f:load(pos)
+		f:i32(1)
+		f:add()
+		f:store(pos)
+		f:load(sh)
+		f:i32(7)
+		f:add()
+		f:store(sh)
+		f:load(b)
+		f:i32(0x80)
+		f:band()
+		f:brif(loop)
+	end)
+	f:load(r)
+	f:load(pos)
+end)
+
+-- Make every static object into ostatics, then copy the ones wasm code names into their globals.
+-- Late, so only globals some other func uses get set (see make.lua's latefunc)
+local initstatics = M.latefunc(function(f)
+	local tab = f:locals(R.bytes)
+	local i, n, boff, w, cnt, j = f:locals(i32, 6)
+	local arr = f:locals(R.vals)
+	-- the next word of the table
+	local function nextword()
+		f:load(tab)
+		f:load(i)
+		f:call(readword)
+		f:store(i)
+	end
+	-- the next 2 words as an i64, low half first
+	local function nexti64()
+		nextword()
+		f:i64extendu()
+		nextword()
+		f:i64extendu()
+		f:i64(32)
+		f:shl()
+		f:bor()
+	end
+	f:i32(#statics)
+	f:arraynewdefault(vals)
+	f:storeg(ostatics)
+	f:i32(0)
+	f:i32(#wordbytes)
+	f:arraynewdata(bytes, tabledata)
+	f:store(tab)
+	f:loop(function(loop)
+		f:loadg(ostatics)
+		f:load(n)
+		f:block(V, function(res)
+			nextword()
+			f:tee(w)
+			f:i32(3)
+			f:shru()
+			f:store(cnt)
+			f:switch(function()
+				f:load(w)
+				f:i32(7)
+				f:band()
+			end, stag.str, function()
+				f:i32(types.str)
+				f:i32(0)
+				f:load(boff)
+				f:load(cnt)
+				f:arraynewdata(bytes, blobdata)
+				f:i32(0)
+				f:structnew(str)
+				f:load(boff)
+				f:load(cnt)
+				f:add()
+				f:store(boff)
+				f:br(res)
+			end, stag.i31, function()
+				nextword()
 				f:refi31()
-			else
+				f:br(res)
+			end, stag.int, function()
 				f:i32(types.int)
-				f:i64(s[3])
+				nexti64()
 				f:structnew(int)
-			end
-		elseif kind == 'float' then
-			f:i32(types.float)
-			f:f64(s[3])
-			f:structnew(float)
-		else
-			local paramc, isdotdotdot, off, len, consts, localc = s[3], s[4], s[5], s[6], s[7], s[8]
+				f:br(res)
+			end, stag.float, function()
+				f:i32(types.float)
+				nexti64()
+				f:f64reinterpret()
+				f:structnew(float)
+				f:br(res)
+			end, stag.fn)
 			f:i32(types.functy)
 			-- static functions get ids below 0, so they never clash with nextid's
-			f:i32(idx - #statics - 1)
+			f:load(n)
+			f:i32(#statics)
+			f:sub()
 			f:i32(0)
-			f:i32(isdotdotdot and 1 or 0)
-			f:i32(off)
-			f:i32(len)
+			nextword()
+			f:load(boff)
+			nextword()
+			f:tee(j)
 			f:arraynewdata(bytes, blobdata)
-			if consts then
-				for j = 1, #consts do
-					f:loadg(consts[j])
-				end
-				f:arraynewfixed(vals, #consts)
-			else
+			f:load(boff)
+			f:load(j)
+			f:add()
+			f:store(boff)
+			f:load(cnt)
+			f:iff(R.vals, function()
+				f:load(cnt)
+				f:arraynewdefault(vals)
+				f:store(arr)
+				f:i32(0)
+				f:store(j)
+				f:loop(function(cloop)
+					f:load(arr)
+					f:load(j)
+					f:loadg(ostatics)
+					nextword()
+					f:arrayget(vals)
+					f:arrayset(vals)
+					f:load(j)
+					f:i32(1)
+					f:add()
+					f:tee(j)
+					f:load(cnt)
+					f:ltu()
+					f:brif(cloop)
+				end)
+				f:load(arr)
+			end, function()
 				f:refnull(vals)
-			end
+			end)
 			f:refnull(vals)
-			f:i32(localc)
-			f:i32(paramc)
+			nextword()
+			nextword()
 			f:refnull(M.heap.eq)
 			alloc.newjitcell(f)
 			f:structnew(functy)
+		end)
+		f:arrayset(vals)
+		f:load(n)
+		f:i32(1)
+		f:add()
+		f:tee(n)
+		f:i32(#statics)
+		f:ltu()
+		f:brif(loop)
+	end)
+	for idx, s in ipairs(statics) do
+		local g = s[2]
+		if f.mod._global[g] then
+			f:loadg(ostatics)
+			f:i32(idx - 1)
+			f:arrayget(vals)
+			if g.type ~= V then
+				f:refcast(g.type)
+			end
+			f:storeg(g)
 		end
-		f:storeg(g)
 	end
 end)
 
@@ -295,6 +474,9 @@ local jitreq = importfunc('', 'jitreq', R.functy, void)
 
 return {
 	initstatics = initstatics,
+	ostatics = ostatics,
+	nstatics = #statics,
+	staticidx = staticidx,
 	echoobj = echoobj,
 	sin = sin,
 	cos = cos,

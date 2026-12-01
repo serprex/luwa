@@ -19,7 +19,7 @@ local _table = require '_table'
 local tblget, tblset = _table.tblget, _table.tblset
 local frame = require 'frame'
 local _stack = require 'stack'
-require 'rt'
+local rt = require 'rt'
 
 local gcepoch = M.global(i32, true)
 -- counts objects marked, so converge can tell when a pass marked nothing new
@@ -471,7 +471,8 @@ local rootmark = M.latefunc(function(f)
 	end
 	for _, g in ipairs(gs) do
 		local ty = g.type
-		if not own[g] and type(ty) == 'table' and ty.isref
+		-- static globals are also in ostatics, which is a root
+		if not own[g] and not rt.staticidx[g] and type(ty) == 'table' and ty.isref
 				and (ty.heap == M.heap.eq or type(ty.heap) == 'table' and ty.heap.kind ~= 'func') then
 			f:loadg(g)
 			f:call(markval)
