@@ -1669,6 +1669,7 @@ defMop('Syscall', function(mop, ctx)
 			_coroexit = { sw = stdcoro.coroexit },
 			_gsub = stdstr.gsub,
 			_find = stdstr.find,
+			_fn_get = std.fn_get,
 			_random = function()
 				f:call(rt.random)
 				f:call(alloc.newf64)
