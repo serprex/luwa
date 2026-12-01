@@ -13,7 +13,7 @@ local types = {
 	tbl = 3,
 	str = 4,
 	vec = 5,
-	buf = 6, -- unused, buffers aren't Lua values now
+	udata = 6, -- full userdata
 	functy = 7,
 	coro = 8,
 }
@@ -101,9 +101,11 @@ local stack = M.struct({
 	{ i32, mut = true, name = 'len' },
 	{ M.ref(vals), mut = true, name = 'arr' },
 }, { name = 'stack' })
+-- pcalls: how many prot & xprot frames are in it, for C Lua's limit of 200 C calls
 local frames = M.struct({
 	{ i32, mut = true, name = 'len' },
 	{ M.ref(i32s), mut = true, name = 'arr' },
+	{ i32, mut = true, name = 'pcalls' },
 }, { name = 'frames' })
 local coro = M.struct(nil, { name = 'coro', super = idobj })
 coro:define{
@@ -119,6 +121,13 @@ coro:define{
 	-- the error that killed it, for coroutine.close
 	{ V, mut = true, name = 'err' },
 }
+-- Full userdata: only its own metatable. The prelude keeps what a userdata holds in weak tables
+local udata = M.struct({
+	{ i8, name = 'type' },
+	{ i32, name = 'id' },
+	{ i32, mut = true, name = 'mark' },
+	{ M.refnull(tbl), mut = true, name = 'meta' },
+}, { name = 'udata', super = idobj })
 -- Captured variable, stored in a local's slot. Not a Lua value
 -- id is 0 until debug.upvalueid asks for one
 local box = M.struct({ { V, mut = true, name = 'val' }, { i32, mut = true, name = 'id' } }, { name = 'box' })
@@ -142,6 +151,7 @@ local R = {
 	frames = M.refnull(frames),
 	coro = M.refnull(coro),
 	box = M.refnull(box),
+	udata = M.refnull(udata),
 }
 
 -- false & true, made once
@@ -296,17 +306,15 @@ local newtbl = func(M.ref(tbl), function(f)
 	f:refnull(tbl)
 	f:structnew(tbl)
 end)
--- A table with room for na array values & nh hash pairs, sz is na | nh << 16.
+-- Array & hash slots of tables from table.create since the last collect, plus those the last collect walked.
+-- For collectgarbage'count', see gc.gccount
+allocslots = M.global(i32, true)
+
+-- A table with room for na array values & nh hash pairs.
 -- The hash stays at most half full, like tblset keeps it
-local newtblsz = func(i32, M.ref(tbl), function(f, sz)
-	local na, nh, cap = f:locals(i32, 3)
-	f:load(sz)
-	f:i32(0xffff)
-	f:band()
-	f:store(na)
-	f:load(sz)
-	f:i32(16)
-	f:shru()
+local newtbln = func(i32, i32, M.ref(tbl), function(f, na, nh)
+	local cap = f:locals(i32)
+	f:load(nh)
 	f:i32(1)
 	f:shl()
 	f:store(nh)
@@ -345,6 +353,16 @@ local newtblsz = func(i32, M.ref(tbl), function(f, sz)
 	f:refnull(tbl)
 	f:structnew(tbl)
 end)
+-- newtbln with sz as na | nh << 16
+local newtblsz = func(i32, M.ref(tbl), function(f, sz)
+	f:load(sz)
+	f:i32(0xffff)
+	f:band()
+	f:load(sz)
+	f:i32(16)
+	f:shru()
+	f:call(newtbln)
+end)
 
 -- A fresh jitcell, for a new function that isn't a closure of another
 local function newjitcell(f)
@@ -378,6 +396,7 @@ local newframes = func(i32, M.ref(frames), function(f, sz)
 	f:i32(0)
 	f:load(sz)
 	f:arraynewdefault(i32s)
+	f:i32(0)
 	f:structnew(frames)
 end)
 
@@ -392,6 +411,15 @@ local newcoro = func(M.ref(coro), function(f)
 	f:refnull(M.heap.eq)
 	f:refnull(M.heap.eq)
 	f:structnew(coro)
+end)
+
+-- A userdata with metatable mt, which can be null
+local newudata = func(R.tbl, M.ref(udata), function(f, mt)
+	f:i32(types.udata)
+	f:call(nextid)
+	f:i32(0)
+	f:load(mt)
+	f:structnew(udata)
 end)
 
 local newbox = func(V, M.ref(box), function(f, v)
@@ -424,6 +452,7 @@ return {
 	frames = frames,
 	coro = coro,
 	box = box,
+	udata = udata,
 	R = R,
 	lnil = lnil,
 	lfalse = lfalse,
@@ -441,10 +470,12 @@ return {
 	newstr = newstr,
 	strfrombytes = strfrombytes,
 	newtbl = newtbl,
+	newtbln = newtbln,
 	newtblsz = newtblsz,
 	newfunc = newfunc,
 	newstack = newstack,
 	newframes = newframes,
 	newcoro = newcoro,
 	newbox = newbox,
+	newudata = newudata,
 }

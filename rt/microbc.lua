@@ -1434,7 +1434,7 @@ builtin('type', {
 				b:If(ObjMetalessEq(v, Nil()), is('nil'), is('boolean'))
 			end},
 			{types.vec, is('userdata')},
-			{types.buf, is('userdata')},
+			{types.udata, is('userdata')},
 		}, is('thread'))
 	end,
 })

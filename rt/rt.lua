@@ -127,7 +127,7 @@ addStatics('', 'float', 'integer', 'normal', 'suspended', 'running', 'dead', 'fi
 	'_VERSION', Version,
 	-- error messages
 	'invalid operation', 'cannot resume dead coroutine', 'cannot resume non-suspended coroutine',
-	'attempt to yield from outside a coroutine', 'bad argument #1 to resume (coroutine expected)',
+	'attempt to yield from outside a coroutine', 'C stack overflow', 'bad argument #1 to resume (coroutine expected)',
 	'<no error object>',
 	"bad argument #1 to 'select' (index out of range)",
 	-- runtime error kinds, given to the prelude's error function
@@ -138,7 +138,7 @@ addStatics('', 'float', 'integer', 'normal', 'suspended', 'running', 'dead', 'fi
 	'vec_new', 'random', 'objid', 'sub', 'reinterp', 'host', 'unpack',
 	'fn_new', 'fn_set_localc', 'fn_set_paramc', 'fn_set_isdotdotdot',
 	'fn_set_bc', 'fn_set_frees', 'fn_set_consts', 'fn_set_info', 'fn_info', 'frame', 'seterrfns', 'upvalid', 'upval', 'fdepth', 'slot',
-	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corokill', 'coroexit', 'fn_get', 'gcsync', 'gc', 'gcfn', 'gccount', '__gc')
+	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corokill', 'coroexit', 'fn_get', 'gcsync', 'gc', 'gcfn', 'gccount', 'tblnew', 'udnew', '__gc')
 -- builtins, then the prelude's functions. A 2nd call, as Lua's limit of 255 registers counts each arg
 addStatics({'error', 2, false, SYS'error'},
 	{'next', 2, false, SYS'next' .. RET},
@@ -214,6 +214,8 @@ addStatics({'error', 2, false, SYS'error'},
 	{'_gc', 0, false, SYS'_gc' .. RET},
 	{'_gcfn', 1, false, SYS'_gcfn' .. RET},
 	{'_gccount', 0, false, SYS'_gccount' .. RET},
+	{'_tblnew', 2, false, SYS'_tblnew' .. RET},
+	{'_udnew', 1, false, SYS'_udnew' .. RET},
 	(BOOTRT or doboot)())
 
 local blobdata = M.passivedata(blob)

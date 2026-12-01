@@ -173,7 +173,9 @@ local initPrelude = func(R.tbl, function(f)
 		GS.gcsync, GF._gcsync,
 		GS.gc, GF._gc,
 		GS.gcfn, GF._gcfn,
-		GS.gccount, GF._gccount)
+		GS.gccount, GF._gccount,
+		GS.tblnew, GF._tblnew,
+		GS.udnew, GF._udnew)
 
 	addmod(GS.coroutine,
 		GS.create, GF.coro_create,
