@@ -19,21 +19,41 @@ package.loaded = {
 	utf8 = utf8,
 }
 
--- A float with an integer value becomes that integer, anything else but an integer gives nil
-function math.tointeger(x)
-	local ty = math.type(x)
+-- capture globals so that behavior doesn't change if rebound
+local _rawget, _rawset, _type = rawget, rawset, type
+local _error, _next, _select, _pcall = error, next, select, pcall
+local debug_getmetatable, debug_setmetatable = debug.getmetatable, debug.setmetatable
+local math_type = math.type
+local string_byte, string_char = string.byte, string.char
+local table_unpack = table.unpack
+local co_create, co_resume, co_running = coroutine.create, coroutine.resume, coroutine.running
+local math_floor, math_ceil = math.floor, math.ceil
+local pkg = package
+local minint = math.mininteger
+-- prelude functions defined below, set once they are
+local _tonumber, string_rep, string_upper, string_find, string_gsub, string_gmatch, table_concat
+local package_searchpath
+
+-- A float with an integer value becomes that integer, anything else but an integer gives nil.
+-- A number string converts first
+local function tointeger(x)
+	if _type(x) == 'string' then
+		x = _tonumber(x)
+	end
+	local ty = math_type(x)
 	if ty == 'integer' then
 		return x
 	elseif ty == 'float' and x >= -0x1p63 and x < 0x1p63 and x == x // 1 then
-		return math.floor(x)
+		return math_floor(x)
 	end
 end
+math.tointeger = tointeger
 
 -- Remainder of a / b, rounded toward zero, so it has the sign of a, like C fmod
 function math.fmod(a, b)
-	if math.type(a) == 'integer' and math.type(b) == 'integer' then
+	if math_type(a) == 'integer' and math_type(b) == 'integer' then
 		if b == 0 then
-			error("bad argument #2 to 'fmod' (zero)", 2)
+			_error("bad argument #2 to 'fmod' (zero)", 2)
 		elseif b == -1 then
 			return 0 -- avoids minint % -1
 		end
@@ -44,11 +64,11 @@ function math.fmod(a, b)
 		end
 		return m
 	end
-	local x, y = tonumber(a), tonumber(b)
+	local x, y = _tonumber(a), _tonumber(b)
 	if not x then
-		error("bad argument #1 to 'fmod' (number expected, got " .. type(a) .. ")", 2)
+		_error("bad argument #1 to 'fmod' (number expected, got " .. _type(a) .. ")", 2)
 	elseif not y then
-		error("bad argument #2 to 'fmod' (number expected, got " .. type(b) .. ")", 2)
+		_error("bad argument #2 to 'fmod' (number expected, got " .. _type(b) .. ")", 2)
 	end
 	x, y = x + 0.0, y + 0.0
 	if x ~= x or y ~= y or y == 0 or x == 1 / 0 or x == -1 / 0 then
@@ -75,15 +95,6 @@ function math.fmod(a, b)
 	return r
 end
 
--- capture globals so that behavior doesn't change if rebound
-local _rawget, _type = rawget, type
-local _error, _next, _select, _pcall = error, next, select, pcall
-local debug_getmetatable, debug_setmetatable = debug.getmetatable, debug.setmetatable
-local tointeger, math_type = math.tointeger, math.type
-local string_byte, string_char = string.byte, string.char
-local table_unpack = table.unpack
-local co_create, co_resume, co_running = coroutine.create, coroutine.resume, coroutine.running
-local math_floor, math_ceil = math.floor, math.ceil
 
 
 -- String metatable. Arith metamethods get added below, like Lua 5.4
@@ -106,8 +117,7 @@ table_unpack = table.unpack
 local string_sub = string.sub
 local reinterp = _luwa.reinterp
 
--- string.pack & string.unpack. Ints of 1 to 8 bytes, doubles, strings.
--- Alignment ('!') is read but ignored, floats ('f') aren't done
+-- string.pack, string.unpack & string.packsize, following lstrlib.c
 local packsizes = {
 	[98] = 1, [66] = 1, -- b B
 	[104] = 2, [72] = 2, -- h H
@@ -116,171 +126,377 @@ local packsizes = {
 	[106] = 8, [74] = 8, -- j J
 	[84] = 8, -- T
 }
--- Reads one option of fmt at i. Gives the next i, option byte & size
-local function packopt(fmt, i)
-	local c = string_byte(fmt, i)
-	i = i + 1
-	local n = 0
-	local d = string_byte(fmt, i)
-	while d and d >= 48 and d <= 57 do
-		n = n * 10 + d - 48
-		i = i + 1
-		d = string_byte(fmt, i)
-	end
-	return i, c, n
-end
--- n bytes of x, little endian first
-local function intbytes(out, x, n, little)
-	local k = #out
-	for j = 0, n - 1 do
-		local b = j < 8 and (x >> (j * 8) & 255) or (x < 0 and 255 or 0)
-		if little then
-			out[k + 1 + j] = b
-		else
-			out[k + n - j] = b
+-- Set below: the name of the prelude function the running Lua code called, & how it was called
+local argsite
+-- Raises C Lua's error for a bad arg k of the prelude function the running Lua code called.
+-- Names it like luaL_argerror does, else name
+local function argerr(k, name, msg)
+	local site, what = argsite()
+	if what == 'method' then
+		-- a method's self isn't counted
+		k = k - 1
+		if k == 0 then
+			_error("calling '" .. (site or name) .. "' on bad self (" .. msg .. ")")
 		end
 	end
+	_error("bad argument #" .. k .. " to '" .. (site or name) .. "' (" .. msg .. ")")
+end
+-- Argument checks like C Lua's luaL_check*. What luaL_typeerror calls v: 'no value' when there's no such arg, else its metatable's __name
+-- if that's a string, else its type
+local function argtypename(v, none)
+	if none then
+		return 'no value'
+	end
+	local mt = debug_getmetatable(v)
+	local tn = mt and _rawget(mt, '__name')
+	return _type(tn) == 'string' and tn or _type(v)
+end
+-- argc is how many args a function got, arg n past it is "no value" rather than nil
+local function argtype(v, n, argc)
+	return argtypename(v, n > argc)
+end
+local argexpect = { s = 'string', i = 'number', n = 'number', t = 'table', T = 'table or string', m = 'nil or table' }
+-- v as arg letter c wants it, or nil & what's wrong. none is when there's no such arg
+local function argconv(c, opt, v, none)
+	if none and c == 'v' and not opt then
+		return nil, 'value expected'
+	end
+	-- b: an int in 0..255
+	if c == 'b' then
+		local x, msg = argconv('i', opt, v, none)
+		if x and (x < 0 or x > 255) then
+			return nil, 'value out of range'
+		end
+		return x, msg
+	end
+	local ty = _type(v)
+	if c == 'v' or (opt or c == 'm') and v == nil then
+		return v
+	elseif c == 's' then
+		if ty == 'string' then
+			return v
+		elseif ty == 'number' then
+			return v .. ''
+		end
+	elseif c == 'i' or c == 'n' then
+		local x = ty == 'string' and _tonumber(v) or v
+		if math_type(x) == 'integer' then
+			return c == 'n' and ty == 'string' and x + 0.0 or x
+		elseif math_type(x) == 'float' then
+			if c == 'n' then
+				return x
+			end
+			local y = tointeger(x)
+			if y then
+				return y
+			end
+			return nil, 'number has no integer representation'
+		end
+	elseif ty == 'table' or c == 'T' and ty == 'string' then
+		return v
+	end
+	return nil, argexpect[c] .. ' expected, got ' .. argtypename(v, none)
+end
+-- v as arg letter c wants it, else raises C Lua's error for arg n of fname.
+-- none is when there's no such arg
+local function checkarg(c, v, n, fname, none)
+	local x, msg = argconv(c, false, v, none)
+	if msg then
+		argerr(n, fname, msg)
+	end
+	return x
+end
+-- v as an integer, number strings & floats with an integer value convert
+local function checkint(v, n, fname, argc)
+	if math_type(v) == 'integer' then
+		return v
+	end
+	local x = checkarg('i', v, n, fname, n > argc)
+	return x
+end
+-- v as a float, number strings convert, like luaL_checknumber
+local function checkflt(v, n, fname, argc)
+	return checkarg('n', v, n, fname, n > argc) + 0.0
+end
+-- s as a string, numbers turn into strings
+local function checkstr(s, n, fname, argc)
+	if _type(s) == 'string' then
+		return s
+	end
+	local x = checkarg('s', s, n, fname, n > argc)
+	return x
+end
+-- Arg k of string.pack as arg letter c wants it. A number for 'n' is always a float.
+-- A missing arg is nil, as C Lua's pack pushes a nil after its args
+local function packarg(c, k, v)
+	local x = checkarg(c, v, k, 'pack', false)
+	-- only ints get + 0.0, as -0.0 + 0.0 is 0.0
+	if c == 'n' and math_type(x) == 'integer' then
+		return x + 0.0
+	end
+	return x
+end
+-- Reads one option, like getoption in lstrlib.c.
+-- Gives the next i, option byte, size & maxalign, which '!' sets
+local function sizeopt(fmt, i, maxalign)
+	local c = string_byte(fmt, i)
+	i = i + 1
+	-- digits after the option, nil if none. Stops before overflow like getnum
+	local n
+	local start = i
+	local d = string_byte(fmt, i)
+	if d and d >= 48 and d <= 57 then
+		n = 0
+		repeat
+			n = n * 10 + d - 48
+			i = i + 1
+			d = string_byte(fmt, i)
+		until not (d and d >= 48 and d <= 57 and n <= (0x7fffffffffffffff - 9) // 10)
+	end
+	if c == 105 or c == 73 or c == 115 or c == 33 then -- i I s !
+		local def = c == 33 and 16 or c == 115 and 8 or 4
+		if n and (n < 1 or n > 16) then
+			_error("integral size (" .. n .. ") out of limits [1,16]")
+		end
+		if c == 33 then
+			return i, c, 0, n or def
+		end
+		return i, c, n or def, maxalign
+	elseif c == 99 then -- c
+		if not n then
+			_error("missing size for format option 'c'")
+		end
+		return i, c, n, maxalign
+	end
+	-- options other than i I s ! c don't take digits, so give them back
+	i = start
+	if packsizes[c] then
+		return i, c, packsizes[c], maxalign
+	elseif c == 100 or c == 110 then -- d n
+		return i, c, 8, maxalign
+	elseif c == 102 then -- f
+		return i, c, 4, maxalign
+	elseif c == 120 then -- x
+		return i, c, 1, maxalign
+	elseif c == 122 or c == 88 or c == 60 or c == 61 or c == 62 or c == 32 then -- z X < = > space
+		return i, c, 0, maxalign
+	end
+	_error("invalid format option '" .. string_char(c) .. "'")
+end
+-- One option & the padding to align it at offset total, like getdetails.
+-- Gives the next i, option byte, size, padding & maxalign
+local function packstep(fmt, i, n, total, maxalign, name)
+	local c, sz, align
+	i, c, sz, maxalign = sizeopt(fmt, i, maxalign)
+	align = sz
+	if c == 88 then -- X aligns to the next option, which takes no space
+		local c2
+		if i <= n then
+			i, c2, align, maxalign = sizeopt(fmt, i, maxalign)
+		end
+		if not c2 or c2 == 99 or align == 0 then
+			argerr(1, name, "invalid next option for option 'X'")
+		end
+	end
+	local pad = 0
+	if align > 1 and c ~= 99 then
+		if align > maxalign then
+			align = maxalign
+		end
+		if align & (align - 1) ~= 0 then
+			argerr(1, name, "format asks for alignment not power of 2")
+		end
+		pad = (align - (total & (align - 1))) & (align - 1)
+	end
+	return i, c, sz, pad, maxalign
+end
+-- n bytes of x, bytes past 8 are 255 when neg else 0
+local function intbytes(x, n, little, neg)
+	local b = {}
+	for j = 0, n - 1 do
+		b[little and j + 1 or n - j] = j < 8 and (x >> (j * 8) & 255) or (neg and 255 or 0)
+	end
+	return string_char(table_unpack(b, 1, n))
+end
+-- Reads an int of sz bytes at pos. Bytes past 8 must be sign or zero fill
+local function getint(s, pos, sz, little, signed)
+	local x = 0
+	for j = (sz < 8 and sz or 8) - 1, 0, -1 do
+		x = x << 8 | string_byte(s, little and pos + j or pos + sz - 1 - j)
+	end
+	if sz < 8 then
+		if signed then
+			local m = 1 << (sz * 8 - 1)
+			x = (x ~ m) - m
+		end
+	elseif sz > 8 then
+		local fill = (not signed or x >= 0) and 0 or 255
+		for j = 8, sz - 1 do
+			if string_byte(s, little and pos + j or pos + sz - 1 - j) ~= fill then
+				_error(sz .. "-byte integer does not fit into Lua Integer")
+			end
+		end
+	end
+	return x
 end
 function string.pack(fmt, ...)
 	-- the common case, from luwa's compiler
 	if fmt == '<i4' then
 		local x = ...
-		return string_char(x & 255, x >> 8 & 255, x >> 16 & 255, x >> 24 & 255)
+		if math_type(x) == 'integer' and x >= -0x80000000 and x < 0x80000000 then
+			return string_char(x & 255, x >> 8 & 255, x >> 16 & 255, x >> 24 & 255)
+		end
 	end
-	local out, argi, little = {}, 1, true
+	local out, argi, little, maxalign, total = {}, 1, true, 1, 0
 	local i, n = 1, #fmt
 	while i <= n do
-		local c, sz
-		i, c, sz = packopt(fmt, i)
+		local c, sz, pad
+		i, c, sz, pad, maxalign = packstep(fmt, i, n, total, maxalign, 'pack')
+		if sz + pad > 0x7fffffffffffffff - total then
+			argerr(argi, 'pack', 'result too long')
+		end
+		total = total + sz + pad
+		if pad > 0 then
+			out[#out + 1] = string_rep('\0', pad)
+		end
 		if c == 60 or c == 61 then -- < =
 			little = true
 		elseif c == 62 then -- >
 			little = false
-		elseif c == 33 or c == 32 then -- ! space
 		elseif packsizes[c] then
-			local x = _select(argi, ...)
 			argi = argi + 1
-			local v = tointeger(x)
-			if not v then
-				v = tointeger(tonumber(x))
+			local v = packarg('i', argi, _select(argi - 1, ...))
+			local signed = c >= 97
+			if sz < 8 then
+				if signed then
+					local lim = 1 << (sz * 8 - 1)
+					if v < -lim or v >= lim then
+						argerr(argi, 'pack', 'integer overflow')
+					end
+				elseif v < 0 or v >= 1 << (sz * 8) then
+					argerr(argi, 'pack', 'unsigned overflow')
+				end
 			end
-			_assert(v, "bad argument #" .. argi .. " to 'pack' (number has no integer representation)")
-			intbytes(out, v, (c == 105 or c == 73) and sz > 0 and sz or packsizes[c], little)
+			out[#out + 1] = intbytes(v, sz, little, signed and v < 0)
 		elseif c == 100 or c == 110 then -- d n
-			local x = _select(argi, ...)
 			argi = argi + 1
-			intbytes(out, reinterp(x + 0.0), 8, little)
-		elseif c == 115 or c == 122 then -- s z
-			local s = _select(argi, ...)
+			out[#out + 1] = intbytes(reinterp(packarg('n', argi, _select(argi - 1, ...))), 8, little, false)
+		elseif c == 102 then -- f
 			argi = argi + 1
-			if _type(s) == 'number' then
-				s = s .. ''
+			out[#out + 1] = intbytes(reinterp(packarg('n', argi, _select(argi - 1, ...)), 32), 4, little, false)
+		elseif c == 99 then -- c
+			argi = argi + 1
+			local s = packarg('s', argi, _select(argi - 1, ...))
+			if #s > sz then
+				argerr(argi, 'pack', 'string longer than given size')
 			end
-			_assert(_type(s) == 'string', "bad argument #" .. argi .. " to 'pack' (string expected)")
-			if c == 115 then
-				intbytes(out, #s, sz > 0 and sz or 8, little)
+			out[#out + 1] = s
+			if #s < sz then
+				out[#out + 1] = string_rep('\0', sz - #s)
 			end
-			local k = #out
-			for j = 1, #s do
-				out[k + j] = string_byte(s, j)
+		elseif c == 115 then -- s
+			argi = argi + 1
+			local s = packarg('s', argi, _select(argi - 1, ...))
+			if sz < 8 and #s >= 1 << (sz * 8) then
+				argerr(argi, 'pack', 'string length does not fit in given size')
 			end
-			if c == 122 then
-				out[#out + 1] = 0
+			out[#out + 1] = intbytes(#s, sz, little, false)
+			out[#out + 1] = s
+			total = total + #s
+		elseif c == 122 then -- z
+			argi = argi + 1
+			local s = packarg('s', argi, _select(argi - 1, ...))
+			if string_find(s, '\0', 1, true) then
+				argerr(argi, 'pack', 'string contains zeros')
 			end
+			out[#out + 1] = s
+			out[#out + 1] = '\0'
+			total = total + #s + 1
 		elseif c == 120 then -- x
-			out[#out + 1] = 0
-		else
-			_error("invalid format option '" .. string_char(c) .. "'")
+			out[#out + 1] = '\0'
 		end
 	end
-	return string_char(table_unpack(out))
+	return table_concat(out)
 end
--- Size of what string.pack makes, alignment ignored like pack
 function string.packsize(fmt)
-	local size, i, n = 0, 1, #fmt
+	local size, i, n, maxalign = 0, 1, #fmt, 1
 	while i <= n do
-		local c, sz
-		i, c, sz = packopt(fmt, i)
-		if packsizes[c] then
-			size = size + ((c == 105 or c == 73) and sz > 0 and sz or packsizes[c])
-		elseif c == 100 or c == 110 then -- d n
-			size = size + 8
-		elseif c == 102 then -- f
-			size = size + 4
-		elseif c == 99 then -- c
-			size = size + sz
-		elseif c == 120 then -- x
-			size = size + 1
-		elseif c == 115 or c == 122 then -- s z
-			_error("bad argument #1 to 'packsize' (variable-length format)")
-		elseif not (c == 60 or c == 61 or c == 62 or c == 33 or c == 32 or c == 88) then -- < = > ! space X
-			_error("invalid format option '" .. string_char(c) .. "'")
+		local c, sz, pad
+		i, c, sz, pad, maxalign = packstep(fmt, i, n, size, maxalign, 'packsize')
+		if c == 115 or c == 122 then -- s z
+			argerr(1, 'packsize', 'variable-length format')
 		end
+		sz = sz + pad
+		if size > 0x7fffffffffffffff - sz then
+			argerr(1, 'packsize', 'format result too large')
+		end
+		size = size + sz
 	end
 	return size
 end
 function string.unpack(fmt, s, pos)
+	if _type(s) == 'number' then
+		s = s .. ''
+	end
+	local ld = #s
 	pos = pos or 1
 	if pos < 0 then
-		pos = #s + pos + 1
+		pos = pos < -ld and 1 or ld + pos + 1
+	elseif pos == 0 then
+		pos = 1
+	end
+	if pos - 1 > ld then
+		argerr(3, 'unpack', 'initial position out of string')
 	end
 	-- the common case, from luwa's compiler
 	if fmt == '<i4' then
 		local a, b, c, d = string_byte(s, pos, pos + 3)
-		_assert(d, "data string too short")
+		if not d then
+			argerr(2, 'unpack', 'data string too short')
+		end
 		local x = a | b << 8 | c << 16 | d << 24
 		if x >= 0x80000000 then
 			x = x - 0x100000000
 		end
 		return x, pos + 4
 	end
-	local res, little = {}, true
+	local res, little, maxalign = {}, true, 1
 	local i, n = 1, #fmt
-	local function getint(sz, signed)
-		_assert(pos + sz - 1 <= #s, "data string too short")
-		local x = 0
-		for j = 0, sz - 1 do
-			local b = string_byte(s, little and pos + j or pos + sz - 1 - j)
-			if j < 8 then
-				x = x | b << (j * 8)
-			end
-		end
-		pos = pos + sz
-		if signed and sz < 8 and x >= 1 << (sz * 8 - 1) then
-			x = x - (1 << (sz * 8))
-		end
-		return x
-	end
 	while i <= n do
-		local c, sz
-		i, c, sz = packopt(fmt, i)
-		if c == 60 or c == 61 then
+		local c, sz, pad
+		i, c, sz, pad, maxalign = packstep(fmt, i, n, pos - 1, maxalign, 'unpack')
+		if pad + sz > ld - pos + 1 then
+			argerr(2, 'unpack', 'data string too short')
+		end
+		pos = pos + pad
+		if c == 60 or c == 61 then -- < =
 			little = true
-		elseif c == 62 then
+		elseif c == 62 then -- >
 			little = false
-		elseif c == 33 or c == 32 then
 		elseif packsizes[c] then
-			res[#res + 1] = getint((c == 105 or c == 73) and sz > 0 and sz or packsizes[c], c >= 97)
-		elseif c == 100 or c == 110 then
-			res[#res + 1] = reinterp(getint(8, true))
-		elseif c == 115 then
-			local len = getint(sz > 0 and sz or 8, false)
-			_assert(pos + len - 1 <= #s, "data string too short")
-			res[#res + 1] = string_sub(s, pos, pos + len - 1)
+			res[#res + 1] = getint(s, pos, sz, little, c >= 97)
+		elseif c == 100 or c == 110 then -- d n
+			res[#res + 1] = reinterp(getint(s, pos, 8, little, true))
+		elseif c == 102 then -- f
+			res[#res + 1] = reinterp(getint(s, pos, 4, little, false), 32)
+		elseif c == 99 then -- c
+			res[#res + 1] = string_sub(s, pos, pos + sz - 1)
+		elseif c == 115 then -- s
+			local len = getint(s, pos, sz, little, false)
+			if len < 0 or len > ld - pos + 1 - sz then
+				argerr(2, 'unpack', 'data string too short')
+			end
+			res[#res + 1] = string_sub(s, pos + sz, pos + sz + len - 1)
 			pos = pos + len
-		elseif c == 122 then
-			local e = pos
-			while string_byte(s, e) ~= 0 do
-				_assert(e <= #s, "unfinished string for format 'z'")
-				e = e + 1
+		elseif c == 122 then -- z
+			local e = string_find(s, '\0', pos, true)
+			if not e then
+				argerr(2, 'unpack', "unfinished string for format 'z'")
 			end
 			res[#res + 1] = string_sub(s, pos, e - 1)
 			pos = e + 1
-		elseif c == 120 then
-			pos = pos + 1
-		else
-			_error("invalid format option '" .. string_char(c) .. "'")
 		end
+		pos = pos + sz
 	end
 	res[#res + 1] = pos
 	return table_unpack(res)
@@ -350,7 +566,12 @@ local function _tostring(v)
 		end
 	end
 end
-tostring = _tostring
+function tostring(...)
+	if _select('#', ...) == 0 then
+		_error("bad argument #1 to 'tostring' (value expected)")
+	end
+	return _tostring((...))
+end
 
 local digits = {}
 for i=0,9 do
@@ -428,8 +649,12 @@ local function isnumeral(s, i, j)
 	end
 	return i == j + 1, plain
 end
-function tonumber(num, base)
+function tonumber(...)
+	local num, base = ...
 	if base == nil then
+		if _select('#', ...) == 0 then
+			_error("bad argument #1 to 'tonumber' (value expected)")
+		end
 		if _type(num) == 'number' then
 			return num
 		elseif _type(num) ~= 'string' then
@@ -442,12 +667,20 @@ function tonumber(num, base)
 		end
 		-- the lexer gives the exact value. A valid numeral lexes as 1 number token
 		-- no string.sub yet, so copy out the numeral byte by byte
-		local lx, vals = _luwa.lexgen(string_char(string_byte(num, i, j)))
+		local digits = string_char(string_byte(num, i, j))
+		local lx, vals = _luwa.lexgen(digits)
 		local v = vals[string_unpack('<i4', lx, 2) + 1]
 		if neg then
-			-- -9223372036854775808 fits in an integer, but the lexer only saw 9223372036854775808
+			-- -9223372036854775808 fits in an integer, but the lexer only saw 9223372036854775808.
+			-- Other numerals round to that float too, so check the digits past any leading 0s
 			if plain and v == 0x1p63 then
-				return -0x7fffffffffffffff - 1
+				local k = 1
+				while string_byte(digits, k) == 48 do
+					k = k + 1
+				end
+				if string_sub(digits, k) == '9223372036854775808' then
+					return -0x7fffffffffffffff - 1
+				end
 			end
 			v = -v
 		end
@@ -472,13 +705,19 @@ function tonumber(num, base)
 		return neg and -ret or ret
 	end
 end
+_tonumber = tonumber
 
 math.atan2 = math.atan
 function math.deg(x)
 	return x * (180./0x1.921fb54442d18p1)
 end
-function math.max(x, ...)
-	for i = 1,_select('#', ...) do
+function math.max(...)
+	local n = _select('#', ...)
+	if n == 0 then
+		_error("bad argument #1 to 'max' (value expected)")
+	end
+	local x = ...
+	for i = 2, n do
 		local m = _select(i, ...)
 		if m > x then
 			x = m
@@ -486,8 +725,13 @@ function math.max(x, ...)
 	end
 	return x
 end
-function math.min(x, ...)
-	for i = 1,_select('#', ...) do
+function math.min(...)
+	local n = _select('#', ...)
+	if n == 0 then
+		_error("bad argument #1 to 'min' (value expected)")
+	end
+	local x = ...
+	for i = 2, n do
 		local m = _select(i, ...)
 		if m < x then
 			x = m
@@ -495,14 +739,19 @@ function math.min(x, ...)
 	end
 	return x
 end
+-- Integer part as a float rounded toward zero, then the fraction. An integer is its own integer part
 function math.modf(x)
-	if x > 0 then
-		local xi = math_floor(x)
-		return xi, x - xi
-	else
-		local xi = math_ceil(x)
-		return -xi, x + xi
+	if math_type(x) == 'integer' then
+		return x, 0.0
 	end
+	if _type(x) == 'string' then
+		x = _tonumber(x) or x
+	end
+	if not math_type(x) then
+		_error("bad argument #1 to 'modf' (number expected, got " .. _type(x) .. ")")
+	end
+	local ip = x < 0 and -(-x // 1.0) or x // 1.0
+	return ip, x == ip and 0.0 or x - ip
 end
 function math.pow(x, y)
 	return x ^ y
@@ -510,24 +759,57 @@ end
 function math.rad(x)
 	return x * (0x1.921fb54442d18p1/180.)
 end
--- Argument checks like C Lua's luaL_check*. argc is how many args fname got,
--- an arg past it is "no value" rather than nil
-local function argtype(v, n, argc)
-	return (n > argc and 'no value' or _type(v))
+-- 2^n as a float, for n in -1022..1023
+local function pow2(n)
+	return reinterp((n + 1023) << 52)
 end
-local _tonumber = tonumber
--- v as an integer, number strings & floats with an integer value convert
-local function checkint(v, n, fname, argc)
-	if math_type(v) == 'integer' then
-		return v
+-- x = m * 2^e, with m in [0.5, 1) or 0. 0, inf & NaN are their own m with e 0
+function math.frexp(...)
+	local x = checkflt((...), 1, 'frexp', _select('#', ...))
+	if x == 0 or x ~= x or x == 1 / 0 or x == -1 / 0 then
+		return x, 0
 	end
-	local x = _type(v) == 'string' and _tonumber(v) or v
-	if math_type(x) == 'integer' then
-		return x
-	elseif math_type(x) == 'float' then
-		return tointeger(x) or _error("bad argument #" .. n .. " to '" .. fname .. "' (number has no integer representation)")
+	local bits = reinterp(x)
+	local e = (bits >> 52) & 0x7ff
+	local adj = 0
+	if e == 0 then
+		-- subnormal: scale it up to a normal float first
+		bits = reinterp(x * 0x1p64)
+		e = (bits >> 52) & 0x7ff
+		adj = 64
 	end
-	_error("bad argument #" .. n .. " to '" .. fname .. "' (number expected, got " .. argtype(v, n, argc) .. ")")
+	-- set the exponent to 2^-1
+	return reinterp((bits & ~(0x7ff << 52)) | (1022 << 52)), e - 1022 - adj
+end
+-- m * 2^e, rounded once like C's ldexp. Big steps first so the scale stays a normal float
+function math.ldexp(...)
+	local argc = _select('#', ...)
+	local m, e = ...
+	m = checkflt(m, 1, 'ldexp', argc)
+	e = checkint(e, 2, 'ldexp', argc)
+	if e > 1023 then
+		m = m * 0x1p1023
+		e = e - 1023
+		if e > 1023 then
+			m = m * 0x1p1023
+			e = e - 1023
+			if e > 1023 then
+				e = 1023
+			end
+		end
+	elseif e < -1022 then
+		-- 2^-1022 * 2^53 keeps m's low bits until the last step
+		m = m * 0x1p-969
+		e = e + 969
+		if e < -1022 then
+			m = m * 0x1p-969
+			e = e + 969
+			if e < -1022 then
+				e = -1022
+			end
+		end
+	end
+	return m * pow2(e)
 end
 -- xoshiro256**, same as lua-5.5.1/lmathlib.c, so a given seed gives the same numbers
 local rs0, rs1, rs2, rs3 = 0, 0, 0, 0
@@ -621,18 +903,15 @@ function math.ult(m, n)
 	_assert(m, "bad argument #1 to 'ult'")
 	n = tointeger(n)
 	_assert(n, "bad argument #2 to 'ult'")
-	if m >= 0 then
-		return n < 0 or m < n
-	else
-		return n < 0 and m < n
-	end
+	return ult(m, n)
 end
 
-function string:len()
-	if _type(self) ~= "string" then
-		_error("bad argument #1 to 'len' (string expected)")
+function string.len(...)
+	local s = ...
+	if _type(s) == 'string' then
+		return #s
 	end
-	return #self
+	return #checkstr(s, 1, 'len', _select('#', ...))
 end
 -- Fallback when a string won't convert: try y's metamethod
 local function smtfb(meth, x, y)
@@ -646,10 +925,10 @@ local function smtfb(meth, x, y)
 			end
 		end
 	end
-	return error("attempt to " .. meth .. " a '" .. _type(x) .. "' with a '" .. yt .. "'")
+	return _error("attempt to " .. meth .. " a '" .. _type(x) .. "' with a '" .. yt .. "'")
 end
 function strmt.__add(x, y)
-	local nx, ny = tonumber(x), tonumber(y)
+	local nx, ny = _tonumber(x), _tonumber(y)
 	if nx ~= nil and ny ~= nil then
 		return nx + ny
 	else
@@ -657,7 +936,7 @@ function strmt.__add(x, y)
 	end
 end
 function strmt.__sub(x, y)
-	local nx, ny = tonumber(x), tonumber(y)
+	local nx, ny = _tonumber(x), _tonumber(y)
 	if nx ~= nil and ny ~= nil then
 		return nx - ny
 	else
@@ -665,7 +944,7 @@ function strmt.__sub(x, y)
 	end
 end
 function strmt.__mul(x, y)
-	local nx, ny = tonumber(x), tonumber(y)
+	local nx, ny = _tonumber(x), _tonumber(y)
 	if nx ~= nil and ny ~= nil then
 		return nx * ny
 	else
@@ -673,7 +952,7 @@ function strmt.__mul(x, y)
 	end
 end
 function strmt.__mod(x, y)
-	local nx, ny = tonumber(x), tonumber(y)
+	local nx, ny = _tonumber(x), _tonumber(y)
 	if nx ~= nil and ny ~= nil then
 		return nx % ny
 	else
@@ -681,7 +960,7 @@ function strmt.__mod(x, y)
 	end
 end
 function strmt.__pow(x, y)
-	local nx, ny = tonumber(x), tonumber(y)
+	local nx, ny = _tonumber(x), _tonumber(y)
 	if nx ~= nil and ny ~= nil then
 		return nx ^ ny
 	else
@@ -689,7 +968,7 @@ function strmt.__pow(x, y)
 	end
 end
 function strmt.__div(x, y)
-	local nx, ny = tonumber(x), tonumber(y)
+	local nx, ny = _tonumber(x), _tonumber(y)
 	if nx ~= nil and ny ~= nil then
 		return nx / ny
 	else
@@ -697,7 +976,7 @@ function strmt.__div(x, y)
 	end
 end
 function strmt.__idiv(x, y)
-	local nx, ny = tonumber(x), tonumber(y)
+	local nx, ny = _tonumber(x), _tonumber(y)
 	if nx ~= nil and ny ~= nil then
 		return nx // ny
 	else
@@ -705,11 +984,11 @@ function strmt.__idiv(x, y)
 	end
 end
 function strmt:__unm()
-	local nx = tonumber(self)
+	local nx = _tonumber(self)
 	if nx ~= nil then
 		return -nx
 	else
-		return error("attempt to unm a 'string'")
+		return _error("attempt to unm a 'string'")
 	end
 end
 
@@ -724,16 +1003,6 @@ local function posrelat(i, len)
 	end
 end
 
--- s as a string, numbers turn into strings
-local function checkstr(s, n, fname, argc)
-	local ty = _type(s)
-	if ty == 'string' then
-		return s
-	elseif ty == 'number' then
-		return s .. ''
-	end
-	_error("bad argument #" .. n .. " to '" .. fname .. "' (string expected, got " .. argtype(s, n, argc) .. ")")
-end
 -- Largest byte array the wasm engine makes (V8's limit). Past it C Lua would run out of memory
 local MAXSTR = 0x3fffffe0
 
@@ -756,6 +1025,7 @@ function string.rep(...)
 	end
 	return strrep(s, n, sep)
 end
+string_rep = string.rep
 function string.upper(...)
 	local s = ...
 	if _type(s) ~= 'string' then
@@ -763,6 +1033,7 @@ function string.upper(...)
 	end
 	return strmap(s, 0)
 end
+string_upper = string.upper
 function string.lower(...)
 	local s = ...
 	if _type(s) ~= 'string' then
@@ -882,6 +1153,7 @@ function string.find(s, p, init, plain)
 	end
 	return s1, e - 1, checkcaps(wcaptures())
 end
+string_find = string.find
 -- Takes 1 or 2 captures into locals: a vararg function called directly costs more than this
 function string.match(s, p, init)
 	local s1, e, level = strfind(s, p, init, false, false)
@@ -931,6 +1203,7 @@ function string.gmatch(s, p, init)
 		return checkcaps(wcaptures())
 	end
 end
+string_gmatch = string.gmatch
 -- repl's parts for gsub: strings to copy & capture numbers, 0 for the whole match.
 -- false when repl has a bad %, which is an error only once something matches
 local function replparts(repl)
@@ -1073,6 +1346,7 @@ function string.gsub(s, p, repl, maxn)
 	end
 	return r, n
 end
+string_gsub = string.gsub
 
 -- %q of a string: escapes ", \, newline & control chars, like lstrlib.c
 local function quotestr(s)
@@ -1101,7 +1375,7 @@ local function quotestr(s)
 			local nx = string_byte(s, j + 1)
 			if nx and nx >= 48 and nx <= 57 then
 				local d = c .. ''
-				out[#out + 1] = '\\' .. string.rep('0', 3 - #d) .. d
+				out[#out + 1] = '\\' .. string_rep('0', 3 - #d) .. d
 			else
 				out[#out + 1] = '\\' .. c
 			end
@@ -1109,7 +1383,7 @@ local function quotestr(s)
 		i = j + 1
 	end
 	out[#out + 1] = '"'
-	return table.concat(out)
+	return table_concat(out)
 end
 
 -- Number formats for string.format. wasm gives exact rounded digits (rt/stdstr.lua), these lay them out like C
@@ -1122,7 +1396,7 @@ local function fmtfixed(a, p)
 		return d
 	end
 	if #d <= p then
-		d = string.rep('0', p + 1 - #d) .. d
+		d = string_rep('0', p + 1 - #d) .. d
 	end
 	local n = #d - p
 	return string_sub(d, 1, n) .. '.' .. string_sub(d, n + 1)
@@ -1131,7 +1405,7 @@ end
 -- a >= 0 rounded to n significant digits: the digits & the exponent of the first
 local function sigdigits(a, n)
 	if a == 0 then
-		return string.rep('0', n), 0
+		return string_rep('0', n), 0
 	end
 	-- guess the exponent from the binary one, then fix k until there are n digits.
 	-- A 0 means k is far too small, which the guess can be for subnormals
@@ -1169,7 +1443,7 @@ local function fmtgen(a, p, alt)
 		if x >= 0 then
 			ip, frac = string_sub(r, 1, x + 1), string_sub(r, x + 2)
 		else
-			ip, frac = '0', string.rep('0', -x - 1) .. r
+			ip, frac = '0', string_rep('0', -x - 1) .. r
 		end
 		tail = ''
 	else
@@ -1210,17 +1484,17 @@ local function fmthex(a, p, alt)
 		end
 		lead = q >> (p * 4)
 		h = p > 0 and fmtint(q & ((1 << (p * 4)) - 1), 16, 0) or ''
-		h = string.rep('0', p - #h) .. h
+		h = string_rep('0', p - #h) .. h
 	else
 		h = fmtint(frac, 16, 0)
-		h = string.rep('0', 13 - #h) .. h
+		h = string_rep('0', 13 - #h) .. h
 		local z = 13
 		while z > 0 and string_byte(h, z) == 48 do
 			z = z - 1
 		end
 		h = string_sub(h, 1, z)
 		if p then
-			h = h .. string.rep('0', p - #h)
+			h = h .. string_rep('0', p - #h)
 		end
 	end
 	if h ~= '' or alt then
@@ -1238,9 +1512,9 @@ local function padw(fl, w, v)
 	if #v >= w then
 		return v
 	elseif fl & FMINUS ~= 0 then
-		return v .. string.rep(' ', w - #v)
+		return v .. string_rep(' ', w - #v)
 	end
-	return string.rep(' ', w - #v) .. v
+	return string_rep(' ', w - #v) .. v
 end
 -- Sign, prefix (like 0x) & body laid out to width w, as C does.
 -- zeros says the 0 flag may pad with zeros, false for inf, nan & ints with a precision
@@ -1249,11 +1523,11 @@ local function padnum(fl, w, sign, prefix, body, zeros)
 	if n >= w then
 		return sign .. prefix .. body
 	elseif fl & FMINUS ~= 0 then
-		return sign .. prefix .. body .. string.rep(' ', w - n)
+		return sign .. prefix .. body .. string_rep(' ', w - n)
 	elseif zeros and fl & FZERO ~= 0 then
-		return sign .. prefix .. string.rep('0', w - n) .. body
+		return sign .. prefix .. string_rep('0', w - n) .. body
 	end
-	return string.rep(' ', w - n) .. sign .. prefix .. body
+	return string_rep(' ', w - n) .. sign .. prefix .. body
 end
 local function possign(fl)
 	if fl & FPLUS ~= 0 then
@@ -1283,7 +1557,7 @@ local function fmtintspec(conv, v, fl, w, p)
 		if p == 0 and v == 0 then
 			body = ''
 		elseif #body < p then
-			body = string.rep('0', p - #body) .. body
+			body = string_rep('0', p - #body) .. body
 		end
 	end
 	if fl & FALT ~= 0 then
@@ -1325,12 +1599,12 @@ local function fmtfltspec(conv, v, fl, w, p)
 			body = string_sub(fmthex(a, p, alt), 3)
 		end
 		if upper then
-			prefix, body = string.upper(prefix), string.upper(body)
+			prefix, body = string_upper(prefix), string_upper(body)
 		end
 		return padnum(fl, w, sign, prefix, body, true)
 	end
 	if upper then
-		body = string.upper(body)
+		body = string_upper(body)
 	end
 	return padnum(fl, w, sign, '', body, false)
 end
@@ -1476,7 +1750,7 @@ function string.format(...)
 					out[on] = quotestr(arg)
 				elseif ty == 'integer' then
 					on = on + 1
-					out[on] = arg == math.mininteger and '0x8000000000000000' or arg .. ''
+					out[on] = arg == minint and '0x8000000000000000' or arg .. ''
 				elseif ty == 'float' then
 					if arg ~= arg then
 						on = on + 1
@@ -1499,7 +1773,7 @@ function string.format(...)
 				end
 			elseif conv == 115 then -- s
 				local v = _tostring(arg)
-				if string.find(v, '\0', 1, true) then
+				if string_find(v, '\0', 1, true) then
 					_error("bad argument #" .. argi .. " to 'format' (string contains zeros)")
 				end
 				local fl, w, p = checkformat(fmt, j, k, FL_C, true)
@@ -1618,7 +1892,7 @@ function utf8.char(...)
 		end
 		out[k] = utf8enc(c)
 	end
-	return table.concat(out)
+	return table_concat(out)
 end
 function utf8.codepoint(s, i, j, lax)
 	local len = #s
@@ -1767,6 +2041,7 @@ function table.concat(...)
 	end
 	_error("invalid value (" .. _type(_rawget(t, bad)) .. ") at index " .. bad .. " in table for 'concat'")
 end
+table_concat = table.concat
 
 utf8.charpattern = "[\0-\x7F\xC2-\xFD][\x80-\xBF]*"
 
@@ -1785,12 +2060,18 @@ function table.create(narr, nrec)
 end
 function table.insert(list, ...)
 	local n = _select('#', ...)
+	local e = #list + 1
 	if n == 1 then
-		list[#list+1] = ...
+		list[e] = ...
 	elseif n == 2 then
 		local pos, value = ...
-		for i = #list,pos,-1 do
-			list[i+1] = list[i]
+		pos = checkint(pos, 2, 'insert', 3)
+		-- pos has to be in 1..e
+		if not ult(pos - 1, e) then
+			_error("bad argument #2 to 'insert' (position out of bounds)")
+		end
+		for i = e, pos + 1, -1 do
+			list[i] = list[i-1]
 		end
 		list[pos] = value
 	else
@@ -1798,16 +2079,22 @@ function table.insert(list, ...)
 	end
 end
 function table.remove(list, pos)
-	local ret
-	if pos then
-		ret = list[pos]
-		for i = pos,#list-1 do
-			list[i] = list[i+1]
-		end
+	local size = #list
+	if pos == nil then
+		pos = size
 	else
-		ret = list[#list]
+		pos = checkint(pos, 2, 'remove', 2)
+		-- a pos other than size has to be in 1..size+1
+		if pos ~= size and ult(size, pos - 1) then
+			_error("bad argument #2 to 'remove' (position out of bounds)")
+		end
 	end
-	list[#list] = nil
+	local ret = list[pos]
+	while pos < size do
+		list[pos] = list[pos+1]
+		pos = pos + 1
+	end
+	list[pos] = nil
 	return ret
 end
 function table.move(a1, f, e, t, a2)
@@ -2118,7 +2405,7 @@ function print(...)
 	for i = 1, n do
 		t[i] = _tostring((_select(i, ...)))
 	end
-	host('write', 1, table.concat(t, '\t', 1, n) .. '\n')
+	host('write', 1, table_concat(t, '\t', 1, n) .. '\n')
 end
 
 -- Warnings are off until warn('@on')
@@ -2135,7 +2422,7 @@ function warn(msg, ...)
 		return
 	end
 	if warnon then
-		host('write', 2, 'Lua warning: ' .. table.concat({ msg, ... }) .. '\n')
+		host('write', 2, 'Lua warning: ' .. table_concat({ msg, ... }) .. '\n')
 	end
 end
 
@@ -2169,13 +2456,18 @@ function collectgarbage(opt, name, value)
 	return r
 end
 
-function pairs(t)
+function pairs(...)
+	if _select('#', ...) == 0 then
+		_error("bad argument #1 to 'pairs' (value expected)")
+	end
+	local t = ...
 	local mt = _getmetatable(t)
 	if mt then
 		local __pairs = mt.__pairs
 		if __pairs then
-			local a, b, c = __pairs(t)
-			return a, b, c
+			-- the 4th is the loop's to-be-closed value
+			local a, b, c, d = __pairs(t)
+			return a, b, c, d
 		end
 	end
 	return _next, t, nil
@@ -2190,8 +2482,11 @@ local function inext(a, b)
 		return b, v
 	end
 end
-function ipairs(t)
-	return inext, t, 0
+function ipairs(...)
+	if _select('#', ...) == 0 then
+		_error("bad argument #1 to 'ipairs' (value expected)")
+	end
+	return inext, (...), 0
 end
 
 -- Error positions, runtime error messages & the debug library, from the call frames
@@ -2317,7 +2612,7 @@ function tbcpush(v, name)
 		local mt = debug_getmetatable(v)
 		if not (mt and _rawget(mt, '__close')) then
 			-- tbcpush is hidden, so level 1 is the function declaring the variable
-			error("variable '" .. name .. "' got a non-closable value", 1)
+			_error("variable '" .. name .. "' got a non-closable value", 1)
 		end
 	end
 	local l = tbclist()
@@ -2351,7 +2646,7 @@ function tbcclose(k)
 		if v then
 			local c = closemeta(v)
 			if c == nil then
-				error("metamethod 'close' is nil", 1)
+				_error("metamethod 'close' is nil", 1)
 			end
 			c(v)
 		end
@@ -2407,18 +2702,30 @@ end
 
 -- Called by the Error mop: kind of operation & its operands. Raises the error like C Lua words it.
 -- The op's operand names are in its function's info.names at the op's pc
+-- Type name for runtime errors: a table's metatable can name it with a string __name, like C's luaT_objtypename
+local function objtypename(v)
+	local ty = _type(v)
+	if ty == 'table' then
+		local mt = debug_getmetatable(v)
+		local name = mt and _rawget(mt, '__name')
+		if _type(name) == 'string' then
+			return name
+		end
+	end
+	return ty
+end
 local function rterror(kind, a, b, c)
 	if kind == 'for' then
 		-- ForPrep met a value that isn't a number, or a zero step: a, b, c are init, limit & step.
 		-- Like C Lua, strings are turned into numbers, & a string init or step makes it a float loop
-		local i, l, s = tonumber(a), tonumber(b), tonumber(c)
+		local i, l, s = _tonumber(a), _tonumber(b), _tonumber(c)
 		local function bad(what, v)
-			return error("bad 'for' " .. what .. ' (number expected, got ' .. _type(v) .. ')', 3)
+			return _error("bad 'for' " .. what .. ' (number expected, got ' .. objtypename(v) .. ')', 3)
 		end
 		if not l then bad('limit', b) end
 		if not s then bad('step', c) end
 		if not i then bad('initial value', a) end
-		if s == 0 then return error("'for' step is zero", 2) end
+		if s == 0 then return _error("'for' step is zero", 2) end
 		if _type(a) == 'string' or _type(c) == 'string' then
 			return i + 0.0, l + 0.0, s + 0.0
 		end
@@ -2434,7 +2741,7 @@ local function rterror(kind, a, b, c)
 	end
 	local msg
 	if kind == 'index' then
-		msg = 'attempt to index a ' .. _type(a) .. ' value' .. nm(1)
+		msg = 'attempt to index a ' .. objtypename(a) .. ' value' .. nm(1)
 	elseif kind == 'arith' or kind == 'bitwise' then
 		-- blame the first operand unless it's a number
 		local k, v = 1, a
@@ -2442,32 +2749,62 @@ local function rterror(kind, a, b, c)
 			k, v = 2, b
 		end
 		msg = 'attempt to perform ' .. (kind == 'arith' and 'arithmetic' or 'bitwise operation') ..
-			' on a ' .. _type(v) .. ' value' .. nm(k)
+			' on a ' .. objtypename(v) .. ' value' .. nm(k)
 	elseif kind == 'concat' then
 		local k, v = 1, a
 		if _type(a) == 'string' or _type(a) == 'number' then
 			k, v = 2, b
 		end
-		msg = 'attempt to concatenate a ' .. _type(v) .. ' value' .. nm(k)
+		msg = 'attempt to concatenate a ' .. objtypename(v) .. ' value' .. nm(k)
 	elseif kind == 'compare' then
-		local ta, tb = _type(a), _type(b)
+		local ta, tb = objtypename(a), objtypename(b)
 		msg = ta == tb and 'attempt to compare two ' .. ta .. ' values' or 'attempt to compare ' .. ta .. ' with ' .. tb
 	elseif kind == 'len' then
-		msg = 'attempt to get length of a ' .. _type(a) .. ' value' .. nm(1)
+		msg = 'attempt to get length of a ' .. objtypename(a) .. ' value' .. nm(1)
 	elseif kind == 'defined' then
 		msg = "global '" .. a .. "' already defined"
 	elseif kind == 'overflow' then
 		msg = 'stack overflow'
+	elseif kind == 'badkey' then
+		msg = 'table index is ' .. (a == nil and 'nil' or 'NaN')
+	elseif kind == 'toint' then
+		-- blame the first operand without an int value
+		local k = 1
+		if math_type(a) ~= 'float' or tointeger(a) then
+			k = 2
+		end
+		msg = 'number' .. nm(k) .. ' has no integer representation'
+	elseif kind == 'idivzero' then
+		msg = 'attempt to divide by zero'
+	elseif kind == 'modzero' then
+		msg = "attempt to perform 'n%0'"
 	else
 		msg = 'invalid operation'
 	end
-	return error(msg, 2)
+	return _error(msg, 2)
+end
+-- Called in place of an __index or __newindex function when indexing can't go on, with the value the
+-- walk got to & the key, & for a store the value to store. v can't be indexed, the key to store is nil or NaN,
+-- or the chain is too long
+local function idxerror(v, k, ...)
+	local store = _select('#', ...) > 0
+	local msg
+	local mt = debug_getmetatable(v)
+	if _type(v) ~= 'table' and not (mt and _rawget(mt, store and '__newindex' or '__index')) then
+		-- reached through __index or __newindex, so it has no name
+		msg = 'attempt to index a ' .. objtypename(v) .. ' value'
+	elseif store and (k == nil or k ~= k) then
+		msg = 'table index is ' .. (k == nil and 'nil' or 'NaN')
+	else
+		msg = "'" .. (store and '__newindex' or '__index') .. "' chain too long; possible loop"
+	end
+	return _error(msg, 2)
 end
 -- Called in place of a value that can't be called, with the value & the args
 local function callerror(v)
 	local list, off = levels()
 	local name, what = callname(list, off)
-	return error('attempt to call a ' .. _type(v) .. ' value' .. (name and ' (' .. what .. " '" .. name .. "')" or ''), 2)
+	return _error('attempt to call a ' .. objtypename(v) .. ' value' .. (name and ' (' .. what .. " '" .. name .. "')" or ''), 2)
 end
 
 -- Name of a global function, like C Lua's tracebacks find: 'print', 'string.rep'
@@ -2475,7 +2812,7 @@ local function globalname(fn)
 	if fn == nil then
 		return nil
 	end
-	for mod, t in _next, package.loaded do
+	for mod, t in _next, pkg.loaded do
 		if _type(t) == 'table' then
 			for k, v in _next, t do
 				if v == fn and _type(k) == 'string' then
@@ -2484,6 +2821,16 @@ local function globalname(fn)
 			end
 		end
 	end
+end
+-- For argerr: the name of the outermost of the prelude frames on top, from its call site, else its
+-- global name. The 2nd result is how it was called, 'method' when its self isn't counted
+function argsite()
+	local list, i = levels()
+	while list[i + 1] and list[i + 1].fn ~= nil and fn_info(list[i + 1].fn) == nil do
+		i = i + 1
+	end
+	local name, what = callname(list, i)
+	return name or globalname(list[i].fn), what
 end
 
 -- The args the wasm builtins that call argerror take, one letter each: s string (a number turns into one),
@@ -2507,49 +2854,22 @@ for fn, spec in _next, argspecs do
 	end
 	argspecs[fn] = list
 end
-local argexpect = { s = 'string', i = 'number', n = 'number', t = 'table', T = 'table or string', m = 'nil or table' }
--- v as arg letter c wants it, or nil & what's wrong. none is when there's no such arg
-local function argconv(c, opt, v, none)
-	if none and c == 'v' and not opt then
-		return nil, 'value expected'
+-- table.unpack for what its wasm code leaves to argerror: a table with a metatable,
+-- where # & indexing use metamethods, or a range too long for the stack
+local function unpackmeta(t, i, j)
+	i = i == nil and 1 or checkint(i, 2, 'unpack', 3)
+	j = j == nil and #t or checkint(j, 3, 'unpack', 3)
+	if i > j then
+		return
 	end
-	-- b: an int in 0..255
-	if c == 'b' then
-		local x, msg = argconv('i', opt, v, none)
-		if x and (x < 0 or x > 255) then
-			return nil, 'value out of range'
-		end
-		return x, msg
+	if not ult(j - i, 1000000) then
+		_error("too many results to unpack")
 	end
-	local ty = _type(v)
-	if c == 'v' or (opt or c == 'm') and v == nil then
-		return v
-	elseif c == 's' then
-		if ty == 'string' then
-			return v
-		elseif ty == 'number' then
-			return v .. ''
-		end
-	elseif c == 'i' or c == 'n' then
-		local x = ty == 'string' and _tonumber(v) or v
-		if math_type(x) == 'integer' then
-			return c == 'n' and ty == 'string' and x + 0.0 or x
-		elseif math_type(x) == 'float' then
-			if c == 'n' then
-				return x
-			end
-			local y = tointeger(x)
-			if y then
-				return y
-			end
-			return nil, 'number has no integer representation'
-		end
-	elseif ty == 'table' or c == 'T' and ty == 'string' then
-		return v
+	local out = {}
+	for k = 0, j - i do
+		out[k + 1] = t[i + k]
 	end
-	local mt = debug_getmetatable(v)
-	local tn = mt and _rawget(mt, '__name')
-	return nil, argexpect[c] .. ' expected, got ' .. (_type(tn) == 'string' and tn or ty)
+	return table_unpack(out, 1, j - i + 1)
 end
 -- Called by a builtin with its args when one is one it can't use (see frame.badargs & microbc's ArgErr).
 -- Converts them like C Lua does & calls the builtin again, or raises C Lua's error
@@ -2575,20 +2895,29 @@ local function argerror(...)
 			if what == 'method' then
 				argn = i - 1
 				if argn == 0 then
-					return error("calling '" .. name .. "' on bad self (" .. msg .. ')', 3)
+					return _error("calling '" .. name .. "' on bad self (" .. msg .. ')', 3)
 				end
 			end
-			return error('bad argument #' .. argn .. " to '" .. (name or globalname(fn) or '?') .. "' (" .. msg .. ')', 3)
+			return _error('bad argument #' .. argn .. " to '" .. (name or globalname(fn) or '?') .. "' (" .. msg .. ')', 3)
 		end
 		changed = changed or v ~= args[i] or math_type(v) ~= math_type(args[i])
 		args[i] = v
 	end
 	if not changed then
-		return error("bad argument to '" .. (globalname(fn) or '?') .. "'", 3)
+		if fn == table_unpack then
+			return unpackmeta(...)
+		end
+		if fn == _next then
+			return _error("invalid key to 'next'", 3)
+		end
+		if fn == _rawset then
+			return _error('table index is ' .. (args[2] == nil and 'nil' or 'NaN'), 3)
+		end
+		return _error("bad argument to '" .. (globalname(fn) or '?') .. "'", 3)
 	end
 	return fn(table_unpack(args, 1, n))
 end
-_luwa.seterrfns(rterror, callerror, tbcunwind, argerror)
+_luwa.seterrfns(rterror, callerror, tbcunwind, argerror, idxerror)
 
 -- How a traceback names list[i], like 5.5: call site name, main chunk, global name, then where it's defined
 local function funcdesc(list, i, info)
@@ -2669,7 +2998,7 @@ function debug.traceback(co, msg, level)
 			out[#out+1] = '\n\t' .. lines[k]
 		end
 	end
-	return table.concat(out)
+	return table_concat(out)
 end
 
 function debug.getinfo(co, f, what)
@@ -2883,7 +3212,7 @@ end
 local function vargunpack(t)
 	local n = _rawget(t, 'n')
 	if math_type(n) ~= 'integer' or n < 0 or n > 0x3fffffff then
-		error("vararg table has no proper 'n'", 2)
+		_error("vararg table has no proper 'n'", 2)
 	end
 	return table_unpack(t, 1, n)
 end
@@ -2910,9 +3239,9 @@ local semerrors = {
 	[13] = function(a) return "unknown attribute '" .. a .. "'" end,
 	[14] = function() return 'multiple to-be-closed variables in local list' end,
 	[15] = function() return 'global variables cannot be to-be-closed' end,
-	[16] = function(a) return "label '" .. a .. "' already defined" end,
+	[16] = function(a, a2, n) return "label '" .. a .. "' already defined on line " .. n end,
 	[17] = function() return 'break outside of loop' end,
-	[18] = function(a) return "no visible label '" .. a .. "' for goto" end,
+	[18] = function(a, a2, n) return "no visible label '" .. a .. "' for <goto> at line " .. n end,
 	[19] = function(a, a2, n) return '<goto ' .. a .. '> at line ' .. n .. " jumps into the scope of '" .. a2 .. "'" end,
 	[20] = function() return "cannot use '...' outside a vararg function" end,
 }
@@ -2956,7 +3285,7 @@ local function _load(src, name, mode, env)
 			end
 			parts[#parts + 1] = piece
 		end
-		src = table.concat(parts)
+		src = table_concat(parts)
 	end
 	local short = chunkid(name)
 	local fn, code, line, s, e, tok, n, n2, arg, arg2 = _luwa.compile(src, name, short, tbcpush, tbcclose, vargunpack)
@@ -3011,11 +3340,11 @@ function package.searchpath(name, path, sep, rep)
 	sep = sep or '.'
 	rep = rep or '/'
 	if sep ~= '' then
-		name = string.gsub(name, string.gsub(sep, '%p', '%%%0'), (string.gsub(rep, '%%', '%%%%')))
+		name = string_gsub(name, string_gsub(sep, '%p', '%%%0'), (string_gsub(rep, '%%', '%%%%')))
 	end
 	local tried = {}
-	for tmpl in string.gmatch(path, '[^;]+') do
-		local fname = string.gsub(tmpl, '%?', (string.gsub(name, '%%', '%%%%')))
+	for tmpl in string_gmatch(path, '[^;]+') do
+		local fname = string_gsub(tmpl, '%?', (string_gsub(name, '%%', '%%%%')))
 		local f = io_open(fname)
 		if f then
 			f:close()
@@ -3023,8 +3352,9 @@ function package.searchpath(name, path, sep, rep)
 		end
 		tried[#tried + 1] = "\n\tno file '" .. fname .. "'"
 	end
-	return nil, table.concat(tried)
+	return nil, table_concat(tried)
 end
+package_searchpath = package.searchpath
 local searchers = {
 	function(name)
 		local pre = preload[name]
@@ -3034,7 +3364,7 @@ local searchers = {
 		return "\n\tno field package.preload['" .. name .. "']"
 	end,
 	function(name)
-		local fname, err = package.searchpath(name, package.path)
+		local fname, err = package_searchpath(name, pkg.path)
 		if fname then
 			local f, err = _loadfile(fname)
 			if not f then
@@ -3069,7 +3399,7 @@ local function _require(modname)
 			msg[#msg + 1] = f
 		end
 	end
-	return _error("module '" .. modname .. "' not found:" .. table.concat(msg))
+	return _error("module '" .. modname .. "' not found:" .. table_concat(msg))
 end
 require = _require
 

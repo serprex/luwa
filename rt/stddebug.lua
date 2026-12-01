@@ -10,7 +10,6 @@ local tmppush = stack.tmppush
 local frame = require 'frame'
 local param, getmeta = frame.param, frame.getmeta
 
--- TODO metatables for every type
 local debug_getmetatable = func(function(f)
 	f:i32(0)
 	f:call(param)
@@ -18,7 +17,7 @@ local debug_getmetatable = func(function(f)
 	f:call(tmppush)
 end)
 
--- debug.setmetatable(v, mt): tables & strings only. mt must be a table or nil, else it raises
+-- debug.setmetatable(v, mt): a table's own metatable, or the one for v's type. mt must be a table or nil, else it raises
 local debug_setmetatable = func(function(f)
 	local ty = f:locals(i32)
 	f:i32(1)
@@ -50,16 +49,38 @@ local debug_setmetatable = func(function(f)
 		f:structset(tbl, 'meta')
 		f:ret()
 	end)
-	f:load(ty)
-	f:i32(types.str)
-	f:eq()
-	f:iff(function()
-		f:i32(1)
+	-- other types share one metatable per type, numbers & booleans each count as one type
+	local function settype(test, g)
+		test()
+		f:iff(function()
+			f:i32(1)
+			f:call(param)
+			f:refcast(R.tbl)
+			f:storeg(g)
+			f:ret()
+		end)
+	end
+	local function is(t)
+		return function()
+			f:load(ty)
+			f:i32(t)
+			f:eq()
+		end
+	end
+	settype(is(types.str), ostrmt)
+	settype(function()
+		f:load(ty)
+		f:i32(types.float)
+		f:leu()
+	end, onummt)
+	settype(function()
+		f:i32(0)
 		f:call(param)
-		f:refcast(R.tbl)
-		f:storeg(ostrmt)
-		f:ret()
-	end)
+		f:refisnull()
+	end, onilmt)
+	settype(is(types.single), oboolmt)
+	settype(is(types.functy), ofnmt)
+	settype(is(types.coro), ocoromt)
 	f:unreachable()
 end)
 

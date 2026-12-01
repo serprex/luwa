@@ -824,9 +824,9 @@ C.E = {
 	attrib = 13, -- unknown attribute 'arg'
 	multitbc = 14, -- multiple to-be-closed variables in local list
 	globaltbc = 15, -- global variables cannot be to-be-closed
-	label = 16, -- label 'arg' already defined
+	label = 16, -- label 'arg' already defined on line n
 	breakout = 17, -- break outside of loop
-	nolabel = 18, -- no visible label 'arg' for goto
+	nolabel = 18, -- no visible label 'arg' for <goto> at line n
 	intoscope = 19, -- <goto arg> at line n jumps into the scope of 'arg2'
 	varg = 20, -- '...' outside of a vararg function
 }

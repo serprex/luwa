@@ -16,6 +16,11 @@ TRUE = 'true'
 
 oluastack = M.global(R.coro, true)
 ostrmt = M.global(R.tbl, true)
+onummt = M.global(R.tbl, true)
+oboolmt = M.global(R.tbl, true)
+onilmt = M.global(R.tbl, true)
+ofnmt = M.global(R.tbl, true)
+ocoromt = M.global(R.tbl, true)
 
 GN = {
 	integer = {},
@@ -126,7 +131,7 @@ addStatics('', 'float', 'integer', 'normal', 'suspended', 'running', 'dead', 'fi
 	'<no error object>',
 	"bad argument #1 to 'select' (index out of range)",
 	-- runtime error kinds, given to the prelude's error function
-	'index', 'arith', 'bitwise', 'concat', 'compare', 'len', 'xpcall', 'defined', 'overflow', 'for',
+	'index', 'arith', 'bitwise', 'concat', 'compare', 'len', 'xpcall', 'defined', 'overflow', 'for', 'idivzero', 'modzero', 'toint', 'badkey',
 	'error in error handling',
 	-- begin _luwa fields
 	'lexgen', 'compile',
@@ -142,7 +147,7 @@ addStatics({'error', 2, false, SYS'error'},
 	{'_fn_set_info', 2, false, SYS'_fn_set_info' .. RET},
 	{'_fn_info', 1, false, SYS'_fn_info' .. RET},
 	{'_frame', 2, false, SYS'_frame' .. RET},
-	{'_seterrfns', 4, false, SYS'_seterrfns' .. RET},
+	{'_seterrfns', 5, false, SYS'_seterrfns' .. RET},
 	{'rawget', 2, false, MC(bc.BRawget) .. RET},
 	{'rawset', 3, false, SYS'rawset' .. LOADPARAM0 .. RET},
 	{'rawequal', 2, false, MC(bc.BRawequal) .. RET},
@@ -187,7 +192,7 @@ addStatics({'error', 2, false, SYS'error'},
 	{'string_byte', 3, false, SYS'string_byte' .. RET},
 	{'string_char', 0, true, SYS'string_char' .. RET},
 	{'string_sub', 3, false, SYS'string_sub' .. RET},
-	{'_reinterp', 1, false, SYS'_reinterp' .. RET},
+	{'_reinterp', 2, false, SYS'_reinterp' .. RET},
 	{'_host', 3, false, SYS'_host' .. RET},
 	{'table_unpack', 3, false, SYS'table_unpack' .. RET},
 	{'_strmap', 2, false, SYS'_strmap' .. RET},
