@@ -61,4 +61,6 @@ return {
 	'_gsub',
 	'_find',
 	'_compile',
+	'_corokill',
+	'_coroexit',
 }

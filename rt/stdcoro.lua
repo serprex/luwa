@@ -196,6 +196,62 @@ local tbclist = func(function(f)
 	f:call(tmppush)
 end)
 
+-- _luwa.corokill(co): co is dead from now on. Gives the error that killed it (nil if none) & co's caller,
+-- then clears them. With no caller a running co can't yield while it closes itself
+local corokill = func(function(f)
+	local co = f:locals(R.coro)
+	f:i32(0)
+	f:call(param)
+	f:refcast(R.coro)
+	f:tee(co)
+	f:structget(coro, 'err')
+	f:call(tmppush)
+	f:load(co)
+	f:structget(coro, 'caller')
+	f:call(tmppush)
+	f:load(co)
+	f:i32(corostate.dead)
+	f:structset(coro, 'state')
+	f:load(co)
+	f:refnull(M.heap.eq)
+	f:structset(coro, 'err')
+	f:load(co)
+	f:refnull(coro)
+	f:structset(coro, 'caller')
+end)
+
+-- _luwa.coroexit(caller, ok, msg): the running coro, which closed itself, goes back to caller dead.
+-- caller's resume returns true when ok is true, else false & msg
+local coroexit = func(i32, i32, function(f, nextpc)
+	f:i32(df.pc)
+	f:load(nextpc)
+	f:call(stack.fset)
+	f:loadg(oluastack)
+	f:i32(0)
+	f:call(param)
+	f:refcast(R.coro)
+	f:structset(coro, 'caller')
+	f:i32(1)
+	f:call(param)
+	alloc.ltrue(f)
+	f:refeq()
+	f:iff(function()
+		f:i32(1)
+		f:i32(0)
+		f:i32(0)
+		f:i32(corostate.dead)
+		f:call(frame.coroback)
+		f:ret()
+	end)
+	f:i32(0)
+	getf(f, 'base')
+	f:i32(2)
+	f:add()
+	f:i32(1)
+	f:i32(corostate.dead)
+	f:call(frame.coroback)
+end)
+
 local coro_status = func(function(f)
 	local a = f:locals(V)
 	f:i32(0)
@@ -235,4 +291,6 @@ return {
 	coro_running = coro_running,
 	coro_status = coro_status,
 	tbclist = tbclist,
+	corokill = corokill,
+	coroexit = coroexit,
 }
