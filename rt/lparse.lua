@@ -65,6 +65,8 @@ local function lexinto(f, t)
 	end
 end
 local tnext = func(function(f)
+	f:loadg(cur.line)
+	f:storeg(G.lastline)
 	f:loadg(ahas)
 	f:iff(function()
 		for _, fd in ipairs(tokfields) do
@@ -706,7 +708,7 @@ local mkproto = func(function(f)
 		end)
 	end)
 	setk('upnames', function() f:load(ft) end)
-	-- locals for debug.getlocal: { name, isparam, slot index, startpc, endpc }, params first.
+	-- locals for debug.getlocal: { name, isparam, slot index (-1 for none), startpc, endpc }, params first.
 	-- The main chunk's _ENV param is an upvalue in C Lua, so it's left out
 	f:call(alloc.newtbl)
 	f:store(lt)
@@ -755,6 +757,18 @@ local mkproto = func(function(f)
 				f:structget(var, 'idx')
 			end, function() f:i32(0) end, pc)
 		end)
+	end)
+	-- a vararg function other than main without a named vararg table has C Lua's '(vararg table)' after its params,
+	-- with no value
+	fget(f, 'isvararg')
+	fget(f, 'vargvar')
+	f:refisnull()
+	f:band()
+	f:load(ismain)
+	f:eqz()
+	f:band()
+	f:iff(function()
+		lventry(function() f:call(S'(vararg table)') end, false, function() f:i32(-1) end, function() f:i32(0) end, pc)
 	end)
 	fget(f, 'locvars')
 	f:store(d)
@@ -1004,7 +1018,7 @@ local function emitreturn(f, L)
 		f:structget(ilist, 'len')
 		f:iff(function()
 			f:loadg(G.cline)
-			f:storeg(G.curline)
+			f:storeg(G.fixline)
 			f:load(L.xn)
 			f:eqz()
 			fget(f, 'tbcn')
@@ -1016,9 +1030,13 @@ local function emitreturn(f, L)
 				-- return f(args): a tail call. The Return after it returns the results
 				-- when f isn't a Lua function & gets a normal call
 				C.emitchain(f, bc.ReturnCall, bc.ReturnCallVarg, function() f:i32(0xffff) end)
+				f:i32(0)
+				f:storeg(G.fixline)
 			end, function()
 				-- call keeping all results (retc 0xffff), then return them
 				C.emitchain(f, bc.Call, bc.CallVarg, function() f:i32(0xffff) end)
+				f:i32(0)
+				f:storeg(G.fixline)
 				close()
 			end)
 			op(f, bc.Return)
@@ -1048,8 +1066,10 @@ local function emitappend(f, L)
 			f:structget(ilist, 'len')
 			f:iff(function()
 				f:loadg(G.cline)
-				f:storeg(G.curline)
+				f:storeg(G.fixline)
 				C.emitchain(f, bc.AppendCall, bc.AppendCallVarg, nm1)
+				f:i32(0)
+				f:storeg(G.fixline)
 			end, function()
 				op(f, bc.AppendVarg, nm1)
 			end)
@@ -1756,8 +1776,10 @@ local G_ = {
 				f:drop()
 				C.jump(f, bc.JifNot)
 				f:store(L.b)
-			end), 'do', Block, close('end', 'while', line), act(function(f, L)
+			end), 'do', Block, act(function(f, L)
+				-- the jump back is on the block's last line, it's emitted before reading end like C Lua's
 				op(f, bc.Jmp, function() f:load(L.a) end)
+			end), close('end', 'while', line), act(function(f, L)
 				f:load(L.b)
 				pc(f)
 				f:call(C.patch)
@@ -1865,8 +1887,13 @@ local G_ = {
 						f:drop()
 						C.newtemp(f)
 						f:drop()
+						-- ForPrep & ForLoop are on the line of 'for', like C Lua's
+						f:load(L.line)
+						f:storeg(G.fixline)
 						f:i32(bc.ForPrep)
 						f:call(C.emitop)
+						f:i32(0)
+						f:storeg(G.fixline)
 						f:load(L.a)
 						f:call(C.emitarg)
 						pc(f)
@@ -1875,6 +1902,13 @@ local G_ = {
 						f:call(C.emitarg)
 						pc(f)
 						f:store(L.c)
+					end),
+					'do',
+					act(function(f, L)
+						-- the loop variable's copy starts the body, ForLoop jumps back to it.
+						-- It's on the body's first line so the jump back doesn't give the line of 'for' twice
+						curline(f)
+						f:storeg(G.fixline)
 						op(f, bc.LoadLocal, function() f:load(L.a) end)
 						fget(f, 'actives')
 						C.vllen(f)
@@ -1886,11 +1920,17 @@ local G_ = {
 						f:load(L.k1)
 						f:call(C.declare)
 						f:call(C.declvar)
+						f:i32(0)
+						f:storeg(G.fixline)
 						f:call(brkopen)
 					end),
-					'do', Block, close('end', 'for', line),
+					Block, close('end', 'for', line),
 					act(function(f, L)
+						f:load(L.line)
+						f:storeg(G.fixline)
 						op(f, bc.ForLoop, function() f:load(L.a) end, function() f:load(L.c) end)
+						f:i32(0)
+						f:storeg(G.fixline)
 						f:call(brkclose)
 						f:load(L.r)
 						f:call(C.deactivate)
@@ -1960,14 +2000,14 @@ local G_ = {
 						op(f, bc.LoadLocal, function() f:load(ts) end)
 						op(f, bc.LoadLocal, function() f:load(tv) end)
 						-- f(s, ctl): 2 args
-						f:loadg(G.curline)
 						f:load(L.inline)
-						f:storeg(G.curline)
+						f:storeg(G.fixline)
 						op(f, bc.Call, function() f:load(nv) end, 1, 2)
 						C.opname(f, function()
 							C.list(f, { function() f:call(S"for iterator 'for iterator'") end }, true)
 						end)
-						f:storeg(G.curline)
+						f:i32(0)
+						f:storeg(G.fixline)
 						fget(f, 'actives')
 						C.vllen(f)
 						f:store(L.r)
@@ -1996,9 +2036,11 @@ local G_ = {
 						f:store(L.c)
 						f:call(brkopen)
 					end),
-					'do', Block, close('end', 'for', line),
-					act(function(f, L)
+					'do', Block, act(function(f, L)
+						-- on the block's last line, as for while
 						op(f, bc.Jmp, function() f:load(L.c) end)
+					end), close('end', 'for', line),
+					act(function(f, L)
 						f:call(brkclose)
 						f:load(L.r)
 						f:call(C.deactivate)
@@ -2094,6 +2136,9 @@ local G_ = {
 				end), Funcbody, act(function(f, L)
 					discharge(f, 1)
 					f:drop()
+					-- the name's lookups & the store are on the line of 'function', like C Lua's
+					f:load(L.line)
+					f:storeg(G.fixline)
 					f:load(L.nl)
 					C.vllen(f)
 					f:i32(1)
@@ -2131,6 +2176,8 @@ local G_ = {
 						end)
 						op(f, bc.TblSet)
 					end)
+					f:i32(0)
+					f:storeg(G.fixline)
 				end)}
 			end)(),
 			seq{'local', o{
@@ -2247,6 +2294,9 @@ local G_ = {
 				end), Funcbody, act(function(f, L)
 					discharge(f, 1)
 					f:drop()
+					-- the store is on the line of 'function', like C Lua's
+					f:load(L.line)
+					f:storeg(G.fixline)
 					for _, fn in ipairs{ C.checkglobal, C.storevar } do
 						f:load(L.v)
 						f:refasnonnull()
@@ -2255,6 +2305,8 @@ local G_ = {
 						f:refcast(R.str)
 						f:call(fn)
 					end
+					f:i32(0)
+					f:storeg(G.fixline)
 				end)},
 				seq{act(function(f, L) f:i32(0) f:store(L.all) end), p(AttribAll), o{
 					seq{'*', act(function(f, L)
@@ -2928,14 +2980,12 @@ do
 		f:storeg(G.eisop)
 		f:refnull(M.heap.eq)
 		f:storeg(G.desc)
-		f:load(L.pl)
-		f:storeg(G.curline)
+		f:i32(0)
+		f:storeg(G.fixline)
 	end
 	local function emitop(f, L, map, extra)
-		f:loadg(G.curline)
-		f:store(L.pl)
 		f:load(L.opline)
-		f:storeg(G.curline)
+		f:storeg(G.fixline)
 		local ts = {}
 		for t in pairs(map) do
 			ts[#ts+1] = t
@@ -2968,8 +3018,13 @@ do
 		opdone(f, L)
 	end
 	e.onleft = function(f, L)
+		-- on the operator's line: C Lua reads the operator first
+		f:load(L.opline)
+		f:storeg(G.fixline)
 		discharge(f, 1)
 		f:drop()
+		f:i32(0)
+		f:storeg(G.fixline)
 		operanddesc(f)
 		f:store(L.d1)
 	end

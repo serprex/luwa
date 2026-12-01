@@ -70,4 +70,5 @@ return {
 	'_gccount',
 	'_tblnew',
 	'_udnew',
+	'_hook',
 }

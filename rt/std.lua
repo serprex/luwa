@@ -197,7 +197,7 @@ local function intparam(f, i, dflt, bad)
 	end)
 end
 
--- _luwa.frame(co, n): function, pc, call type, base, dotdotdot, locals & extra of frame n of coro co
+-- _luwa.frame(co, n): function, pc, call type, base, dotdotdot, locals, extra & frame of frame n of coro co
 -- (nil for the running one), counting from the top at 0. Nothing past the last frame.
 -- The function is nil for the main init frame, which shows none.
 -- pc is the frame's next op, for frames under the top that's just after their call.
@@ -283,7 +283,7 @@ local std_frame = func(function(f)
 		f:refnull(M.heap.eq)
 	end)
 	f:call(tmppush)
-	for _, field in ipairs{ 'pc', 'type', 'base', 'dotdotdot', 'locals', 'extra' } do
+	for _, field in ipairs{ 'pc', 'type', 'base', 'dotdotdot', 'locals', 'extra', 'frame' } do
 		f:load(arr)
 		f:load(off)
 		f:i32(stack.df[field])
@@ -364,6 +364,82 @@ local std_seterrfns = func(function(f)
 	f:storeg(frame.argfn)
 	loadparam(f, 4)
 	f:storeg(frame.idxerrfn)
+end)
+
+-- _luwa.hook(co, mask, count, runner): when mask isn't nil, set coro co's hook mask & count (vm's hook bits)
+-- & frame.hookfn to runner, the prelude function that runs hooks. co nil is the running coro. Gives co's mask & count.
+-- JIT'd code can go from call to call without eval, which runs hooks: this switches frames like a call, so JIT'd code
+-- calling it goes back to eval, & setting a mask also uses up the JIT's fuel.
+-- mask -1 is from runner when a hook returns: the coro's hookn then marks the next op as one not to check, see hookstep.
+-- Returns the pc to run next
+local std_hook = func(i32, i32, function(f, nextpc)
+	local co = f:locals(R.coro)
+	local m, n = f:locals(i32, 2)
+	local function bad()
+		f:call(frame.badargs)
+		f:ret()
+	end
+	loadparam(f, 0)
+	f:refisnull()
+	f:iff(R.coro, function()
+		f:loadg(oluastack)
+	end, function()
+		loadparam(f, 0)
+		f:refcast(R.coro)
+	end)
+	f:store(co)
+	loadparam(f, 1)
+	f:refisnull()
+	f:eqz()
+	f:iff(function()
+		intparam(f, 1, function() f:i32(0) end, bad)
+		f:tee(m)
+		f:i32(0)
+		f:lts()
+		f:iff(function()
+			f:load(co)
+			f:structget(alloc.coro, 'hookn')
+			f:tee(n)
+			f:i32(0)
+			f:ges()
+			f:load(n)
+			f:i32(alloc.NOHOOK)
+			f:ne()
+			f:band()
+			f:iff(function()
+				f:load(co)
+				f:i32(-1)
+				f:load(n)
+				f:sub()
+				f:structset(alloc.coro, 'hookn')
+			end)
+			f:load(nextpc)
+			f:ret()
+		end)
+		f:load(co)
+		f:load(m)
+		f:structset(alloc.coro, 'hookmask')
+		intparam(f, 2, function() f:i32(0) end, bad)
+		f:store(n)
+		f:load(co)
+		f:load(n)
+		f:structset(alloc.coro, 'hookcount')
+		f:load(co)
+		f:load(n)
+		f:structset(alloc.coro, 'hookleft')
+		loadparam(f, 3)
+		f:storeg(frame.hookfn)
+		f:i32(0)
+		f:storeg(frame.jitfuel)
+	end)
+	for _, field in ipairs{ 'hookmask', 'hookcount' } do
+		f:load(co)
+		f:structget(alloc.coro, field)
+		f:i64extendu()
+		f:call(newi64)
+		f:call(tmppush)
+	end
+	f:load(nextpc)
 end)
 
 -- _luwa.slot(co, i, op, v): slot i of coro co's stack (nil co for the running one). op 1 sets it to v.
@@ -1049,6 +1125,15 @@ local std_upvalid = func(function(f)
 	f:iff(function()
 		f:ret()
 	end)
+	-- main chunks keep _ENV itself in frees, not a box
+	f:load(frees)
+	f:load(n)
+	f:arrayget(vals)
+	f:reftest(M.ref(alloc.box))
+	f:eqz()
+	f:iff(function()
+		f:ret()
+	end)
 	f:load(frees)
 	f:load(n)
 	f:arrayget(vals)
@@ -1420,6 +1505,7 @@ return {
 	upval = std_upval,
 	fdepth = std_fdepth,
 	slot = std_slot,
+	hook = std_hook,
 	fn_set_localc = std_fn_set_localc,
 	fn_set_paramc = std_fn_set_paramc,
 	fn_set_isdotdotdot = std_fn_set_isdotdotdot,
