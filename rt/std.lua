@@ -345,11 +345,13 @@ local std_seterrfns = func(function(f)
 end)
 
 -- _luwa.slot(co, i, op, v): slot i of coro co's stack (nil co for the running one). op 1 sets it to v.
--- A captured variable's slot holds its box, that's read or set instead.
+-- A captured variable's slot holds its box, that's read or set instead. op 2 sets the slot itself to v,
+-- leaving the box to the closures that share it.
 -- Nothing when i is past the stack
 local std_slot = func(function(f)
 	local st = f:locals(M.refnull(alloc.stack))
 	local i = f:locals(i32)
+	local op = f:locals(i32)
 	local v = f:locals(V)
 	-- the running coro's stack is gstack
 	loadparam(f, 0)
@@ -374,6 +376,20 @@ local std_slot = func(function(f)
 	f:iff(function()
 		f:ret()
 	end)
+	intparam(f, 2, function() f:i32(0) end)
+	f:tee(op)
+	f:i32(2)
+	f:eq()
+	f:iff(function()
+		f:load(st)
+		f:structget(alloc.stack, 'arr')
+		f:load(i)
+		loadparam(f, 3)
+		f:arrayset(vals)
+		alloc.ltrue(f)
+		f:call(tmppush)
+		f:ret()
+	end)
 	f:load(st)
 	f:structget(alloc.stack, 'arr')
 	f:load(i)
@@ -381,7 +397,7 @@ local std_slot = func(function(f)
 	f:tee(v)
 	f:reftest(M.ref(alloc.box))
 	f:iff(function()
-		intparam(f, 2, function() f:i32(0) end)
+		f:load(op)
 		f:iff(function()
 			f:load(v)
 			f:refcast(R.box)
@@ -397,7 +413,7 @@ local std_slot = func(function(f)
 		end)
 		f:ret()
 	end)
-	intparam(f, 2, function() f:i32(0) end)
+	f:load(op)
 	f:iff(function()
 		f:load(st)
 		f:structget(alloc.stack, 'arr')
@@ -1306,7 +1322,24 @@ local std_compile = func(function(f)
 	f:call(tmppush)
 end)
 
+-- _luwa.gcsync(): JIT'd code under this call writes its locals back to the Lua stack once it carries on,
+-- as after debug.setlocal, so _luwa.gc right after sees every value
+local std_gcsync = func(function(f)
+	f:loadg(frame.setlocals)
+	f:i32(1)
+	f:add()
+	f:storeg(frame.setlocals)
+end)
+
+-- _luwa.gc(): a full collect, see gc.lua. Gives a table of the objects whose __gc should run, newest first, or nil
+local std_gc = func(function(f)
+	f:call(require('gc').collect)
+	f:call(tmppush)
+end)
+
 return {
+	gcsync = std_gcsync,
+	gc = std_gc,
 	compile = std_compile,
 	error = std_error,
 	next = std_next,
