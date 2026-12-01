@@ -138,7 +138,7 @@ addStatics('', 'float', 'integer', 'normal', 'suspended', 'running', 'dead', 'fi
 	'vec_new', 'random', 'objid', 'sub', 'reinterp', 'host', 'unpack',
 	'fn_new', 'fn_set_localc', 'fn_set_paramc', 'fn_set_isdotdotdot',
 	'fn_set_bc', 'fn_set_frees', 'fn_set_consts', 'fn_set_info', 'fn_info', 'frame', 'seterrfns', 'upvalid', 'upval', 'fdepth', 'slot',
-	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corokill', 'coroexit', 'fn_get', 'gcsync', 'gc', 'gcfn', 'gccount', 'tblnew', 'udnew', '__gc')
+	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corokill', 'coroexit', 'fn_get', 'gcsync', 'gc', 'gcfn', 'gccount', 'tblnew', 'udnew', 'hook', '__gc')
 -- builtins, then the prelude's functions. A 2nd call, as Lua's limit of 255 registers counts each arg
 addStatics({'error', 2, false, SYS'error'},
 	{'next', 2, false, SYS'next' .. RET},
@@ -216,6 +216,7 @@ addStatics({'error', 2, false, SYS'error'},
 	{'_gccount', 0, false, SYS'_gccount' .. RET},
 	{'_tblnew', 2, false, SYS'_tblnew' .. RET},
 	{'_udnew', 1, false, SYS'_udnew' .. RET},
+	{'_hook', 4, false, SYS'_hook' .. RET},
 	(BOOTRT or doboot)())
 
 local blobdata = M.passivedata(blob)

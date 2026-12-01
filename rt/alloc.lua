@@ -120,7 +120,14 @@ coro:define{
 	{ V, mut = true, name = 'tbc' },
 	-- the error that killed it, for coroutine.close
 	{ V, mut = true, name = 'err' },
+	-- debug.sethook: which events (vm's hook bits), the count for count events & how many ops are left till the next.
+	-- hookn is the frames' length when a hook was called, NOHOOK when none is running, see vm's hookstep
+	{ i32, mut = true, name = 'hookmask' },
+	{ i32, mut = true, name = 'hookcount' },
+	{ i32, mut = true, name = 'hookleft' },
+	{ i32, mut = true, name = 'hookn' },
 }
+local NOHOOK = 0x7fffffff
 -- Full userdata: only its own metatable. The prelude keeps what a userdata holds in weak tables
 local udata = M.struct({
 	{ i8, name = 'type' },
@@ -410,6 +417,10 @@ local newcoro = func(M.ref(coro), function(f)
 	f:refnull(frames)
 	f:refnull(M.heap.eq)
 	f:refnull(M.heap.eq)
+	f:i32(0)
+	f:i32(0)
+	f:i32(0)
+	f:i32(NOHOOK)
 	f:structnew(coro)
 end)
 
@@ -476,6 +487,7 @@ return {
 	newstack = newstack,
 	newframes = newframes,
 	newcoro = newcoro,
+	NOHOOK = NOHOOK,
 	newbox = newbox,
 	newudata = newudata,
 }

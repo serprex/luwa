@@ -2678,23 +2678,39 @@ local rawerror = _error
 local _frame, fn_info = _luwa.frame, _luwa.fn_info
 local string_find, string_match = string.find, string.match
 local CALLTY = 3 -- calltypes.call in frame.lua: the frame under it hasn't started yet
+-- frame.TAILBIT: a frame's extra has it when it came from a tail call, the rest counts __call objects
+local TAILBIT = 0x10000
 -- To-be-closed variable helpers, defined below. Their frames are hidden, so __close looks called
 -- by the function whose variable it is
 local tbcpush, tbcclose, tbcunwind
+-- Runs debug hooks, defined below. Its frame is hidden too, the hook looks called by the hooked function.
+-- While a call or return hook runs, hookxfer is { ftransfer, ntransfer, slot of the first } for getinfo's 'r'
+local hookrun, hookxfer
+-- id of the first object made after the prelude ran, set at its end. Builtins & prelude functions made before it
+-- stand in for C functions without upvalues, closures made after for C closures, like gmatch's iterator
+local preludeid
 
--- co's frames from the top, as { fn, pc, ty, pend, base, dd, lo, extra }. Frames of outer calls in a call chain
--- that haven't started are left out, pend counts them under each frame.
--- base is the slot of param 0, base+dd & base+lo the first vararg & local.
--- extra counts the __call objects put in front of the args.
+-- co's frames from the top, as { fn, pc, ty, pend, base, dd, lo, fs, top, extra, hook, hooked }. Frames of outer
+-- calls in a call chain that haven't started are left out, pend counts them under each frame.
+-- base is the slot of param 0, base+dd, base+lo & base+fs the first vararg, local & operand stack slot.
+-- top is the slot of the function the frame called, nil for the top frame.
+-- extra counts the __call objects put in front of the args, plus TAILBIT.
+-- hook is set on a hook function's frame, hooked on the frame it was called for. That frame's pc is
+-- its next op's, as hookrun runs before it: it's made 1 more, to be after the op like other frames' pcs.
 -- With max, stops once list has that many, so errors deep in a recursion don't walk the whole stack
 local function stackof(co, max)
-	local list, n, above = {}, 0, nil
+	local list, n, above, abovebase, inhook = {}, 0, nil, nil, false
 	while not max or #list < max do
-		local fn, pc, ty, base, dd, lo, extra = _frame(co, n)
+		local fn, pc, ty, base, dd, lo, extra, fs = _frame(co, n)
 		if not pc then
 			break
 		end
-		if above == CALLTY then
+		if fn ~= nil and fn == hookrun then
+			if list[#list] then
+				list[#list].hook = true
+			end
+			inhook = true
+		elseif above == CALLTY then
 			local last = list[#list]
 			last.pend = last.pend + 1
 		elseif fn == rawerror then
@@ -2705,9 +2721,11 @@ local function stackof(co, max)
 				list[#list] = nil
 			end
 		else
-			list[#list+1] = { fn = fn, pc = pc, ty = ty, pend = 0, base = base, dd = dd, lo = lo, extra = extra }
+			list[#list+1] = { fn = fn, pc = inhook and pc + 1 or pc, ty = ty, pend = 0, base = base, dd = dd, lo = lo,
+				fs = fs, top = abovebase and abovebase - 1, extra = extra, hooked = inhook }
+			inhook = false
 		end
-		above = ty
+		above, abovebase = ty, base
 		n = n + 1
 	end
 	return list
@@ -2749,7 +2767,7 @@ function cleardead()
 			end
 			for j = 1, #lv do
 				local v = lv[j]
-				if not v[2] and not live[v[3]] then
+				if not v[2] and v[3] >= 0 and not live[v[3]] then
 					gcslot(nil, fr.base + fr.lo + v[3], 2, nil)
 				end
 			end
@@ -2797,11 +2815,26 @@ local function where(list, i, rt)
 	return ''
 end
 
--- What list[i] was called as, from its caller's call site: name, namewhat
+-- What list[i] was called as, from its caller's call site: name, namewhat.
+-- A tail call's caller is gone, so it has no name
 local function callname(list, i)
+	local fr = list[i]
+	if fr and fr.hook then
+		return '?', 'hook'
+	elseif fr and fr.extra & TAILBIT ~= 0 then
+		return nil, ''
+	end
 	local caller = list[i+1]
+	if caller and caller.fn == _pcall and list[i+2] and list[i+2].fn == runfin then
+		-- a finalizer, runfin calls it with pcall
+		return '__gc', 'metamethod'
+	end
 	local info = caller and fn_info(caller.fn)
 	local names = info and info.names[caller.pc]
+	if names and not names.call and names.mm then
+		-- an op called its metamethod
+		return names.mm, 'metamethod'
+	end
 	local d = names and names.call and names[1 + list[i].pend]
 	if d then
 		local what, name = string_match(d, "^(.-) '(.*)'$")
@@ -3261,6 +3294,9 @@ function debug.traceback(co, msg, level)
 		if info then
 			local cl = currentline(info, fr.pc)
 			lines[#lines+1] = info.short_src .. ':' .. (cl > 0 and cl .. ':' or '') .. ' in ' .. funcdesc(list, i, info)
+			if fr.extra & TAILBIT ~= 0 then
+				lines[#lines+1] = '(...tail calls...)'
+			end
 			i = i + 1
 		elseif fr.fn == nil then
 			i = i + 1
@@ -3355,7 +3391,13 @@ function debug.getinfo(co, f, what)
 		t.currentline = list and info and currentline(info, list[i].pc) or -1
 	end
 	if string_find(what, 'u', 1, true) then
-		t.nups = info and info.nups or 0
+		if info then
+			t.nups = info.nups
+		elseif _luwa.objid(fn) > preludeid then
+			t.nups = _select(6, _luwa.fn_get(fn, 0))
+		else
+			t.nups = 0
+		end
 		t.nparams = info and info.nparams or 0
 		t.isvararg = not info or info.isvararg
 	end
@@ -3367,11 +3409,13 @@ function debug.getinfo(co, f, what)
 		end
 	end
 	if string_find(what, 'r', 1, true) then
-		t.ftransfer, t.ntransfer = 0, 0
+		local x = list and list[i].hooked and hookxfer
+		t.ftransfer, t.ntransfer = x and x[1] or 0, x and x[2] or 0
 	end
 	if string_find(what, 't', 1, true) then
-		t.istailcall = false
-		t.extraargs = list and list[i].extra or 0
+		local extra = list and list[i].extra or 0
+		t.istailcall = extra & TAILBIT ~= 0
+		t.extraargs = extra & 0xffff
 	end
 	if string_find(what, 'f', 1, true) then
 		t.func = fn
@@ -3387,29 +3431,68 @@ function debug.getinfo(co, f, what)
 end
 
 local slot = _luwa.slot
--- Name & stack slot of frame fr's nth local in scope at its pc, or for n < 0 its -nth vararg
+-- Name & stack slot of frame fr's nth local in scope at its pc, or for n < 0 its -nth vararg.
+-- Past the locals in scope, temporaries like C Lua's
 local function frlocal(fr, n)
 	if n < 0 then
-		if fr.base and -n <= fr.lo - fr.dd then
+		-- only vararg Lua functions have varargs, extra args to others are dropped
+		local info = fn_info(fr.fn)
+		if fr.base and info and info.isvararg and -n <= fr.lo - fr.dd then
 			return '(vararg)', fr.base + fr.dd - n - 1
 		end
 		return nil
 	end
 	local info = fn_info(fr.fn)
 	local lv = info and info.locvars
-	if not lv then
-		return nil
-	end
-	-- pc is after the frame's current op
-	local pc, k = fr.pc, 0
-	for i = 1, #lv do
-		local v = lv[i]
-		if v[4] < pc and pc <= v[5] then
-			k = k + 1
-			if k == n then
-				return v[1], fr.base + (v[2] and 0 or fr.lo) + v[3]
+	local k = 0
+	if lv then
+		-- pc is after the frame's current op
+		local pc = fr.pc
+		for i = 1, #lv do
+			local v = lv[i]
+			if v[4] < pc and pc <= v[5] then
+				k = k + 1
+				if k == n then
+					-- '(vararg table)' has no slot
+					return v[1], v[3] >= 0 and fr.base + (v[2] and 0 or fr.lo) + v[3] or nil
+				end
 			end
 		end
+	end
+	if not fr.base or n < 1 then
+		return nil
+	end
+	local i
+	local x = fr.hooked and hookxfer
+	if x and n >= x[1] and n < x[1] + x[2] then
+		-- the values a call or return hook is about
+		i = x[3] + n - x[1]
+	elseif info and info.stripped then
+		-- no names, so C Lua's registers from the first: params, locals, then the operand stack
+		local np, regs = info.nparams, info.regs or {}
+		local nl = #regs
+		if n <= np then
+			i = fr.base + n - 1
+		elseif n <= np + nl then
+			i = fr.base + fr.lo + regs[n - np]
+		else
+			i = fr.base + fr.fs + n - np - nl - 1
+		end
+	elseif info then
+		-- C Lua's registers past the locals in scope: the operand stack
+		i = fr.base + fr.fs + n - k - 1
+	elseif n <= fr.lo or n > fr.fs then
+		-- builtins & prelude functions stand in for C functions: their args, then their operand stack
+		i = fr.base + n - 1
+	else
+		return nil
+	end
+	-- below the function the frame called
+	if not fr.top or i < fr.top then
+		return info and '(temporary)' or '(C temporary)', i
+	elseif info and fr.hooked and n - k <= fr.fs - fr.lo then
+		-- a hook sees all of a Lua function's registers in C Lua, as many as it has local slots here
+		return '(temporary)', nil
 	end
 end
 -- Frame of co at level, for getlocal & setlocal
@@ -3430,7 +3513,9 @@ local function localframe(fname, co, level)
 	end
 	return fr
 end
-function debug.getlocal(co, level, n)
+-- Takes varargs, so at level 0 its temporaries are only its args
+function debug.getlocal(...)
+	local co, level, n = ...
 	if _type(co) ~= 'thread' then
 		co, level, n = nil, co, level
 	end
@@ -3445,8 +3530,10 @@ function debug.getlocal(co, level, n)
 		return nil
 	end
 	local name, i = frlocal(localframe('getlocal', co, level), n)
-	if name then
+	if i then
 		return name, slot(co, i)
+	elseif name then
+		return name, nil
 	end
 end
 function debug.setlocal(co, level, n, v)
@@ -3675,9 +3762,18 @@ local function dumpval(st, v)
 				for i = 1, info.nups do
 					ups[i] = '(no name)'
 				end
+				-- the locals' slots in the order they're declared, which debug.getlocal numbers them by
+				local regs = {}
+				local lvs = info.locvars
+				for i = 1, #lvs do
+					local lv = lvs[i]
+					if not lv[2] and lv[3] >= 0 then
+						regs[#regs+1] = lv[3]
+					end
+				end
 				info = { stripped = true, source = '=?', short_src = '?', what = info.what, linedefined = info.linedefined,
 					lastlinedefined = info.lastlinedefined, lines = {}, names = {}, nparams = info.nparams,
-					isvararg = info.isvararg, nups = info.nups, upnames = ups, locvars = {} }
+					isvararg = info.isvararg, nups = info.nups, upnames = ups, locvars = {}, regs = regs }
 			end
 			dumpval(st, info)
 		else
@@ -4077,13 +4173,13 @@ local function upname(fname, f, n)
 		return nil
 	end
 	local c = chunkof(f)
-	if c then
+	local info = fn_info(f)
+	if c or info and info.what == 'main' then
 		return i == 1 and '_ENV' or nil, i
 	end
 	if not upvalid(f, i) then
 		return nil
 	end
-	local info = fn_info(f)
 	return info and info.upnames[i] or '', i
 end
 function debug.getupvalue(f, n)
@@ -4117,6 +4213,172 @@ function debug.getregistry()
 	return registry
 end
 
+-- Debug hooks. hooks[co] is coro co's hook function, its mask & count are kept in co, see _luwa.hook.
+-- A coro with a mask runs in vm's hookeval, which calls hookrun(events) before an op with events due (vm's hookstep):
+-- bits 1 call, 2 return, 4 line, 8 count, & 16 with return when the op returns the varargs
+do
+	local hookset = _luwa.hook
+	local HCALL, HRET, HLINE, HCOUNT, HVRET = 1, 2, 4, 8, 16
+	local hooks = debug_setmetatable({}, { __mode = 'k' })
+	registry._HOOKKEY = hooks
+	-- where each coro's last line check was: { frame count, pc, function }
+	local hookpos = debug_setmetatable({}, { __mode = 'k' })
+	-- Helpers that compiled code & runtime errors call, & load's wrapper: calls C Lua doesn't make, so no events
+	local hidden = { [tbcpush] = true, [tbcclose] = true, [tbcunwind] = true, [rterror] = true,
+		[callerror] = true, [argerror] = true, [idxerror] = true, [vargunpack] = true }
+	-- Line of the op at pc, -1 if unknown
+	local function opline(info, pc)
+		return currentline(info, pc + 1)
+	end
+	function hookrun(ev)
+		local co = co_running()
+		if hooks[co] then
+			-- frame 0 is _frame's, 1 this one's, 2 the hooked frame. Its stack ends under this function
+			local _, _, _, hbase = _frame(nil, 1)
+			local fn, pc, ty, base, dd, lo, extra, fs = _frame(nil, 2)
+			local info = fn_info(fn)
+			-- Builtins & prelude functions stand in for C functions: their calls & returns show when Lua code called them
+			local shown = info
+			if not info and not hidden[fn] and not chunkof(fn) then
+				-- the caller is under frames of outer calls in a call chain that haven't started
+				local k, above = 3, ty
+				while true do
+					local cfn, cpc, cty = _frame(nil, k)
+					if not cpc then
+						-- the coro's first function
+						shown = true
+						break
+					elseif above ~= CALLTY then
+						-- the main init frame shows no function
+						shown = cfn == nil or fn_info(cfn)
+						break
+					end
+					above, k = cty, k + 1
+				end
+			end
+			local oldx = hookxfer
+			local h = hooks[co]
+			if ev & HCALL ~= 0 and shown then
+				hookxfer = { 1, info and info.nparams or lo, base }
+				h(extra & TAILBIT ~= 0 and 'tail call' or 'call')
+				hookxfer = oldx
+			end
+			-- each hook can change the hook, so the next event checks it again
+			local m
+			h, m = hooks[co], hookset(co)
+			if h and ev & HCOUNT ~= 0 and m & HCOUNT ~= 0 then
+				h('count')
+			end
+			h, m = hooks[co], hookset(co)
+			if h and info and m & HLINE ~= 0 then
+				-- like C Lua: a line event at a new line, or a jump back. The first check in a frame
+				-- is at its first op, or after a call returned, the call being the op before pc
+				local depth = fdepth()
+				local pos = hookpos[co]
+				local oldpc
+				if pos and pos[1] == depth and pos[3] == fn then
+					oldpc = pos[2]
+				elseif pc == 0 then
+					oldpc = 0
+				else
+					oldpc = pc - 1
+				end
+				if not pos then
+					pos = {}
+					hookpos[co] = pos
+				end
+				pos[1], pos[2], pos[3] = depth, pc, fn
+				local line = opline(info, pc)
+				if pc <= oldpc or line ~= opline(info, oldpc) then
+					h('line', line >= 0 and line or nil)
+				end
+			end
+			h, m = hooks[co], hookset(co)
+			if h and ev & HRET ~= 0 and m & HRET ~= 0 and shown then
+				-- after the locals in scope, as getlocal counts them (the frame's pc is made 1 more there too)
+				local k = fs
+				if info then
+					k = 0
+					local lv = info.locvars or {}
+					for i = 1, #lv do
+						if lv[i][4] < pc + 1 and pc + 1 <= lv[i][5] then
+							k = k + 1
+						end
+					end
+				end
+				if ev & HVRET ~= 0 then
+					hookxfer = { k + 1, lo - dd, base + dd }
+				else
+					hookxfer = { k + 1, hbase - 1 - base - fs, base + fs }
+				end
+				h('return')
+				hookxfer = oldx
+			end
+		end
+		-- the op this ran before goes next, without being checked again
+		hookset(nil, -1)
+	end
+
+	function debug.sethook(...)
+		local co, h, mask, count = ...
+		local argn = 1
+		if _type(co) == 'thread' then
+			argn = 2
+		else
+			co, h, mask, count = co_running(), co, h, mask
+		end
+		local m = 0
+		if h == nil then
+			count = 0
+		else
+			if _type(mask) == 'number' then
+				mask = _tostring(mask)
+			elseif _type(mask) ~= 'string' then
+				_error("bad argument #" .. (argn + 1) .. " to 'sethook' (string expected, got " ..
+					(mask == nil and 'no value' or _type(mask)) .. ')')
+			end
+			if _type(h) ~= 'function' then
+				_error("bad argument #" .. argn .. " to 'sethook' (function expected, got " .. _type(h) .. ')')
+			end
+			if count == nil then
+				count = 0
+			else
+				count = tointeger(count)
+				if not count then
+					_error("bad argument #" .. (argn + 2) .. " to 'sethook' (number has no integer representation)")
+				end
+			end
+			if string_find(mask, 'c', 1, true) then
+				m = m | HCALL
+			end
+			if string_find(mask, 'r', 1, true) then
+				m = m | HRET
+			end
+			if string_find(mask, 'l', 1, true) then
+				m = m | HLINE
+			end
+			if count > 0 then
+				m = m | HCOUNT
+			end
+		end
+		hooks[co] = m ~= 0 and h or nil
+		hookpos[co] = nil
+		hookset(co, m, count, hookrun)
+	end
+
+	function debug.gethook(co)
+		if _type(co) ~= 'thread' then
+			co = co_running()
+		end
+		local h = hooks[co]
+		if not h then
+			return nil
+		end
+		local m, count = hookset(co)
+		return h, (m & HCALL ~= 0 and 'c' or '') .. (m & HRET ~= 0 and 'r' or '') .. (m & HLINE ~= 0 and 'l' or ''), count
+	end
+end
+
 function debug.debug()
 	while true do
 		stdout:write('lua_debug> ')
@@ -4135,3 +4397,5 @@ function debug.debug()
 		end
 	end
 end
+
+preludeid = _luwa.objid({})

@@ -232,6 +232,8 @@ local fsfields = {
 	-- pc, line pairs, added when the line changes
 	{ 'lineinfo', Ril },
 	{ 'lastline', i32 },
+	-- where a run of pure ops (see emitop) started, -1 when the last op isn't one
+	{ 'loadpc', i32 },
 	-- pc after an op that can fail -> what made its operands, for error messages
 	{ 'opnames', R.tbl },
 	-- where the last 2 ops start, for the peepholes in emitop
@@ -293,6 +295,10 @@ C.G = G
 G.pass = M.global(i32, true)
 G.cfs = M.global(Rfs, true)
 G.curline = M.global(i32, true)
+-- An op's line is the line of the last token read when it's emitted, like C Lua's ls->lastline,
+-- or fixline when that isn't 0: a call's, an operator's or a for loop's own line, like luaK_fixline
+G.lastline = M.global(i32, true)
+G.fixline = M.global(i32, true)
 -- what made the value on top of the stack, for error messages, like bcgen's self.desc
 G.desc = M.global(LV, true)
 -- name -> newest var, & every var in scope in declaration order
@@ -512,19 +518,60 @@ local emitop = func(i32, void, function(f, op)
 	end)
 	fset(f, 'prevop', function() fget(f, 'lastop') end)
 	fset(f, 'lastop', pc)
-	f:loadg(G.curline)
+	-- Loading a local or a constant is no op in C Lua, which has registers & constant operands, nor is boxing a
+	-- captured local. So a run of these pure ops goes on the line of the op after it, else a line could start with
+	-- an op C Lua doesn't have
+	local line, at = f:locals(i32, 2)
+	local pure = {}
+	for _, o in ipairs{ bc.LoadNil, bc.LoadFalse, bc.LoadTrue, bc.LoadConst, bc.LoadLocal, bc.LoadParam,
+			bc.LoadInt31, bc.LoadParamBox, bc.LoadLocalBox, bc.BoxParam, bc.BoxLocal } do
+		pure[#pure+1] = function()
+			f:load(op)
+			f:i32(o)
+			f:eq()
+		end
+	end
+	for i = 1, #pure do
+		pure[i]()
+		if i > 1 then
+			f:bor()
+		end
+	end
 	f:iff(function()
-		f:loadg(G.curline)
-		fget(f, 'lastline')
-		f:ne()
+		fget(f, 'loadpc')
+		f:i32(0)
+		f:lts()
 		f:iff(function()
-			fset(f, 'lastline', function() f:loadg(G.curline) end)
-			fget(f, 'lineinfo')
+			fset(f, 'loadpc', pc)
+		end)
+	end, function()
+		fget(f, 'loadpc')
+		f:tee(at)
+		f:i32(0)
+		f:lts()
+		f:iff(function()
 			pc(f)
-			f:call(C.ilpush)
-			fget(f, 'lineinfo')
-			f:loadg(G.curline)
-			f:call(C.ilpush)
+			f:store(at)
+		end)
+		fset(f, 'loadpc', function() f:i32(-1) end)
+		f:loadg(G.fixline)
+		f:loadg(G.lastline)
+		f:loadg(G.fixline)
+		f:select()
+		f:tee(line)
+		f:iff(function()
+			f:load(line)
+			fget(f, 'lastline')
+			f:ne()
+			f:iff(function()
+				fset(f, 'lastline', function() f:load(line) end)
+				fget(f, 'lineinfo')
+				f:load(at)
+				f:call(C.ilpush)
+				fget(f, 'lineinfo')
+				f:load(line)
+				f:call(C.ilpush)
+			end)
 		end)
 	end)
 	fget(f, 'bc')
@@ -643,6 +690,33 @@ local function jump(f, opcode)
 end
 C.jump = jump
 
+-- descs.mm = the event of the metamethod the op just emitted can call, for debug.getinfo's name. Gives descs
+local mmevents = {
+	{ bc.Idx, 'index' }, { bc.TblSet, 'newindex' }, { bc.Add, 'add' }, { bc.Sub, 'sub' }, { bc.Mul, 'mul' },
+	{ bc.Div, 'div' }, { bc.IDiv, 'idiv' }, { bc.Pow, 'pow' }, { bc.Mod, 'mod' }, { bc.BAnd, 'band' },
+	{ bc.BXor, 'bxor' }, { bc.BOr, 'bor' }, { bc.Shr, 'shr' }, { bc.Shl, 'shl' }, { bc.Concat, 'concat' },
+	{ bc.CmpLt, 'lt' }, { bc.CmpLe, 'le' }, { bc.CmpGt, 'lt' }, { bc.CmpGe, 'le' }, { bc.CmpEq, 'eq' },
+	{ bc.Neg, 'unm' }, { bc.Len, 'len' }, { bc.BNot, 'bnot' },
+}
+local mmtag = func(LV, LV, function(f, descs)
+	local o = f:locals(i32)
+	fget(f, 'lastop')
+	f:call(bcat)
+	f:store(o)
+	for _, e in ipairs(mmevents) do
+		f:load(o)
+		f:i32(e[1])
+		f:eq()
+		f:iff(function()
+			f:load(descs)
+			f:refcast(R.tbl)
+			f:call(S'mm')
+			f:call(S(e[2]))
+			f:call(tblset)
+		end)
+	end
+	f:load(descs)
+end)
 -- opnames[pc] = descs, a list of what made the operands
 local function opname(f, descs)
 	ifpass2(f, function()
@@ -650,6 +724,7 @@ local function opname(f, descs)
 		pc(f)
 		f:refi31()
 		descs(f)
+		f:call(mmtag)
 		f:call(tblset)
 	end)
 end
@@ -1776,8 +1851,10 @@ C.discharge = func(i32, i32, function(f, n)
 					f:br(zero)
 				end)
 				f:loadg(G.cline)
-				f:storeg(G.curline)
+				f:storeg(G.fixline)
 				emitchain(f, bc.Call, bc.CallVarg, function() f:load(n) end)
+				f:i32(0)
+				f:storeg(G.fixline)
 				f:load(n)
 				f:store(c)
 			end)
@@ -1928,6 +2005,7 @@ C.openfunc = func(i32, i32, LV, void, function(f, key, line, fname)
 	end)
 	fset(f, 'lastop', function() f:i32(-2) end)
 	fset(f, 'prevop', function() f:i32(-2) end)
+	fset(f, 'loadpc', function() f:i32(-1) end)
 	fset(f, 'key', function() f:load(key) end)
 	fset(f, 'linedef', function() f:load(line) end)
 	fset(f, 'fname', function() f:load(fname) end)
