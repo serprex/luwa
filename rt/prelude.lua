@@ -707,7 +707,6 @@ function tonumber(...)
 end
 _tonumber = tonumber
 
-math.atan2 = math.atan
 function math.deg(x)
 	return x * (180./0x1.921fb54442d18p1)
 end
@@ -752,9 +751,6 @@ function math.modf(x)
 	end
 	local ip = x < 0 and -(-x // 1.0) or x // 1.0
 	return ip, x == ip and 0.0 or x - ip
-end
-function math.pow(x, y)
-	return x ^ y
 end
 function math.rad(x)
 	return x * (0x1.921fb54442d18p1/180.)
@@ -2283,6 +2279,12 @@ function iometa:lines(...)
 	return filelines(self, checkfile(self, 'lines'), false, ...)
 end
 iometa.close = fileclose
+-- local f <close> = io.open(...) closes f, unless it's closed already
+function iometa:__close()
+	if self[FD] then
+		fileclose(self)
+	end
+end
 function iometa:flush()
 	checkfile(self, 'flush')
 	return self
@@ -2698,6 +2700,35 @@ function coroutine.wrap(f)
 	return function(...)
 		return wrapret(c, co_resume(c, ...))
 	end
+end
+local corokill, coroexit = _luwa.corokill, _luwa.coroexit
+-- Closes co's variables & leaves it dead. With no co it's the running one, which then ends:
+-- its resume returns true, or false & the error from a __close
+function coroutine.close(...)
+	local co = ...
+	local cur, ismain = co_running()
+	if _select('#', ...) == 0 then
+		co = cur
+	elseif _type(co) ~= 'thread' then
+		_error("bad argument #1 to 'close' (coroutine expected)")
+	end
+	if co == cur then
+		if ismain then
+			_error('cannot close main thread')
+		end
+		local _, caller = corokill(co)
+		local ok, msg = tbccloseall(co, nil)
+		return coroexit(caller, ok, msg)
+	end
+	if co_status(co) == 'normal' then
+		_error('cannot close a normal coroutine')
+	end
+	local err = corokill(co)
+	local ok, msg = tbccloseall(co, err)
+	if ok and err == nil then
+		return true
+	end
+	return false, msg
 end
 
 -- Called by the Error mop: kind of operation & its operands. Raises the error like C Lua words it.
@@ -3302,7 +3333,6 @@ local function _load(src, name, mode, env)
 		return fn(e, ...)
 	end
 end
-loadstring = _load
 load = _load
 local function _loadfile(fname, mode, env)
 	local file, err

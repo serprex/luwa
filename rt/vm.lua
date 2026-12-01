@@ -1665,6 +1665,8 @@ defMop('Syscall', function(mop, ctx)
 			_fmtint = stdstr.fmtint,
 			_findplain = stdstr.findplain,
 			_tbclist = stdcoro.tbclist,
+			_corokill = stdcoro.corokill,
+			_coroexit = { sw = stdcoro.coroexit },
 			_gsub = stdstr.gsub,
 			_find = stdstr.find,
 			_random = function()
