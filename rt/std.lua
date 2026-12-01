@@ -93,6 +93,26 @@ local std_next = func(function(f)
 	end)
 end)
 
+-- Before pushing a prot or xprot frame: with clua set, like C Lua's limit of 200 C calls,
+-- 200 pcalls in this coro make this one return false, 'C stack overflow' without calling fn
+local function pcallck(f, nextpc)
+	f:loadg(require('lcode').G.clua)
+	f:loadg(gframes)
+	f:structget(alloc.frames, 'pcalls')
+	f:i32(200)
+	f:geu()
+	f:band()
+	f:iff(function()
+		alloc.lfalse(f)
+		f:call(tmppush)
+		f:loadg(GS['C stack overflow'])
+		f:call(tmppush)
+		f:load(nextpc)
+		f:ret()
+	end)
+	frame.pcallsadd(f, 1)
+end
+
 -- pcall(fn, ...): push true, fn & the args, then call fn in a prot frame.
 -- fn's results land after the true, & pcall's Return at nextpc gives them back.
 -- On an error frame.throw finds the prot frame & turns the true into false
@@ -102,6 +122,7 @@ local std_pcall = func(i32, i32, function(f, nextpc)
 	f:i32(stack.df.pc)
 	f:load(nextpc)
 	f:call(stack.fset)
+	pcallck(f, nextpc)
 	alloc.ltrue(f)
 	f:call(tmppush)
 	loadparam(f, 0)
@@ -125,6 +146,7 @@ local std_xpcall = func(i32, i32, function(f, nextpc)
 	f:i32(stack.df.pc)
 	f:load(nextpc)
 	f:call(stack.fset)
+	pcallck(f, nextpc)
 	alloc.ltrue(f)
 	f:call(tmppush)
 	loadparam(f, 0)
@@ -175,7 +197,7 @@ local function intparam(f, i, dflt, bad)
 	end)
 end
 
--- _luwa.frame(co, n): function, pc, call type, base, dotdotdot & locals of frame n of coro co
+-- _luwa.frame(co, n): function, pc, call type, base, dotdotdot, locals & extra of frame n of coro co
 -- (nil for the running one), counting from the top at 0. Nothing past the last frame.
 -- The function is nil for the main init frame, which shows none.
 -- pc is the frame's next op, for frames under the top that's just after their call.
@@ -261,7 +283,7 @@ local std_frame = func(function(f)
 		f:refnull(M.heap.eq)
 	end)
 	f:call(tmppush)
-	for _, field in ipairs{ 'pc', 'type', 'base', 'dotdotdot', 'locals' } do
+	for _, field in ipairs{ 'pc', 'type', 'base', 'dotdotdot', 'locals', 'extra' } do
 		f:load(arr)
 		f:load(off)
 		f:i32(stack.df[field])
@@ -968,6 +990,34 @@ local std_objid = func(function(f)
 	f:call(tmppush)
 end)
 
+-- _luwa.tblnew(na, nh): a table with room for na array values & nh hash pairs, for table.create
+local std_tblnew = func(function(f)
+	local t = f:locals(R.tbl)
+	intparam(f, 0, function() f:i32(0) end)
+	intparam(f, 1, function() f:i32(0) end)
+	f:call(alloc.newtbln)
+	f:tee(t)
+	f:call(tmppush)
+	f:loadg(allocslots)
+	f:load(t)
+	f:structget(alloc.tbl, 'arr')
+	f:arraylen()
+	f:add()
+	f:load(t)
+	f:structget(alloc.tbl, 'hash')
+	f:arraylen()
+	f:add()
+	f:storeg(allocslots)
+end)
+
+-- _luwa.udnew(mt): a new userdata with metatable mt (a table or nil)
+local std_udnew = func(function(f)
+	loadparam(f, 0)
+	f:refcast(R.tbl)
+	f:call(alloc.newudata)
+	f:call(tmppush)
+end)
+
 -- _luwa.upvalid(fn, n): an id for fn's nth upvalue, the same for functions sharing it.
 -- Nothing when fn has no nth upvalue
 local std_upvalid = func(function(f)
@@ -1322,6 +1372,13 @@ local std_compile = func(function(f)
 	f:call(tmppush)
 end)
 
+-- _luwa.clua(): whether C Lua's limits are checked
+local std_clua = func(function(f)
+	f:loadg(require('lcode').G.clua)
+	alloc.lbool(f)
+	f:call(tmppush)
+end)
+
 -- _luwa.gcsync(): JIT'd code under this call writes its locals back to the Lua stack once it carries on,
 -- as after debug.setlocal, so _luwa.gc right after sees every value
 local std_gcsync = func(function(f)
@@ -1329,6 +1386,8 @@ local std_gcsync = func(function(f)
 	f:i32(1)
 	f:add()
 	f:storeg(frame.setlocals)
+	f:loadg(idcount)
+	f:storeg(require('gc').gcstartid)
 end)
 
 -- _luwa.gc(): a full collect, see gc.lua. Gives a table of the objects whose __gc should run, newest first, or nil
@@ -1341,6 +1400,7 @@ return {
 	gcsync = std_gcsync,
 	gc = std_gc,
 	compile = std_compile,
+	clua = std_clua,
 	error = std_error,
 	next = std_next,
 	pcall = std_pcall,
@@ -1355,6 +1415,8 @@ return {
 	fn_new = std_fn_new,
 	objid = std_objid,
 	upvalid = std_upvalid,
+	tblnew = std_tblnew,
+	udnew = std_udnew,
 	upval = std_upval,
 	fdepth = std_fdepth,
 	slot = std_slot,

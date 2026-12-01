@@ -25,6 +25,8 @@ import(_rt, 'echoobj', 'sin', 'cos', 'tan',
 export(_stack, 'tmppush', 'tmppop', 'tmpclear', 'nthtmp', 'stacklen')
 export(_vm, 'init', 'eval')
 export(_env, 'genesis', 'initPrelude')
+-- set to check C Lua's limits, see lcode.lua
+mod:export('clua', require('lcode').G.clua)
 export(_js, 'typeof', 'newstr', 'newtbl', 'newi64', 'newf64', 'strlen', 'strget', 'strset',
 	'intval', 'newbool', 'boolval', 'fltval', 'veclen', 'vecget', 'tblnext', 'tblmeta', 'tblget', 'tblset',
 	'framelen', 'framefield', 'stackget', 'stacksize', 'fninfo', 'jitset')

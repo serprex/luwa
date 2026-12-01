@@ -3,14 +3,19 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import rt from './rt.js';
 const pjson = JSON.parse(fs.readFileSync(new URL('package.json', import.meta.url)));
+// --c-lua-compat checks C Lua's limits, like its 200 locals per function & 200 nested C calls
+const args = process.argv.slice(2);
+const clua = args[0] === '--c-lua-compat';
+if (clua) args.shift();
 
 rt().then(async runt => {
+	if (clua) runt.mod.clua.value = 1;
 	runt.mod.genesis();
 	const env = runt.mod.initPrelude();
 	// so JIT names can name prelude functions
 	if (runt.jit && runt.jit.names) runt.jit.names.env = env;
 	await runt.evalWait();
-	if (process.argv.length < 3) {
+	if (args.length === 0) {
 		if (process.stdin.isTTY) {
 			console.log(`Luwa ${pjson.version} https://github.com/serprex/luwa`);
 			const rl = readline.createInterface({
@@ -44,7 +49,7 @@ rt().then(async runt => {
 	} else {
 		// luwa script.lua args...: like lua, arg[0] is the script & the rest are also its ...
 		const m = runt.mod, argt = runt.newtbl();
-		process.argv.slice(2).forEach((a, i) => m.tblset(argt, m.newi64(BigInt(i)), runt.newstr(a)));
+		args.forEach((a, i) => m.tblset(argt, m.newi64(BigInt(i)), runt.newstr(a)));
 		m.tblset(env, runt.newstr('arg'), argt);
 		// like lua, an error prints its message & a traceback to stderr & exits with 1
 		const run = runt.newstr(`local f, e = loadfile(arg[0])

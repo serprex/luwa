@@ -178,7 +178,7 @@ local scopy = func(i32, i32, i32, void, function(f, dst, src, n)
 	f:arraycopy(vals, vals)
 end)
 
--- Call frames: 8 i32s each
+-- Call frames: 9 i32s each
 local df = {
 	type = 0, -- calltypes
 	pc = 1,
@@ -188,7 +188,8 @@ local df = {
 	retc = 5, -- how many values to return, 0xffff for all of them
 	locals = 6, -- base+locals = first local
 	frame = 7, -- base+frame = end of locals, where the operand stack starts
-	sizeof = 8,
+	extra = 8, -- how many __call objects went in front of the args
+	sizeof = 9,
 }
 
 -- Index of the top frame's first field

@@ -442,7 +442,8 @@ end
 
 -- Make a func for each rule in grammar g. o has the hooks the generated code uses:
 -- tok(f) pushes the current token, line(f) its line, next (func) reads the next one,
--- expected(f, L, t), unexpected(f, L) & closeerr(f, L, t, open, line) raise syntax errors
+-- expected(f, L, t), unexpected(f, L) & closeerr(f, L, t, open, line) raise syntax errors,
+-- enter(f) & leave(f) wrap the rules with level set, to limit how deep they nest
 function P.gen(g, o)
 	G, opts = g, o
 	-- sorted, so the output doesn't depend on pairs order
@@ -484,6 +485,9 @@ function P.gen(g, o)
 			for _, l in ipairs(r.locals or {}) do
 				L[l[1]] = f:locals(l[2])
 			end
+			if r.level then
+				opts.enter(f)
+			end
 			if r.body.kind == 'prec' then
 				genprec(f, L, r.body)
 			else
@@ -491,6 +495,9 @@ function P.gen(g, o)
 				if r.result then
 					r.result(f, L)
 				end
+			end
+			if r.level then
+				opts.leave(f)
 			end
 		end
 		local fn = M.func(table.unpack(args))

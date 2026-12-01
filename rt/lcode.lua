@@ -308,6 +308,8 @@ G.tabs = M.global(R.tbl, true)
 -- functions put in consts, nil without them
 G.tailcalls = M.global(i32, true)
 G.noinfo = M.global(i32, true)
+-- set to check C Lua's limits, like its locals, upvalues & registers per function & its 200 nested C calls
+G.clua = M.global(i32, true)
 G.htbcpush = M.global(LV, true)
 G.htbcclose = M.global(LV, true)
 G.hvargunpack = M.global(LV, true)
@@ -818,6 +820,12 @@ C.E = {
 	close = 3, -- 'x' expected (to close 'y' at line n) near
 	lex = 4, -- lexing error: n is its code, s & e from the lexer
 	syntax = 5, -- syntax error near
+	limit = 6, -- too many <n> (limit is ...) in function at line n2 (main function when 0) near
+	-- which limit, for limit's n
+	lregs = 1, -- registers, 255
+	llocals = 2, -- local variables, 200
+	lupvals = 3, -- upvalues, 255
+	lrets = 4, -- values a return gives, 254
 	const = 10, -- attempt to assign to const variable 'arg'
 	undeclared = 11, -- variable 'arg' not declared
 	envglobal = 12, -- _ENV is global when accessing variable 'arg'
@@ -829,6 +837,7 @@ C.E = {
 	nolabel = 18, -- no visible label 'arg' for <goto> at line n
 	intoscope = 19, -- <goto arg> at line n jumps into the scope of 'arg2'
 	varg = 20, -- '...' outside of a vararg function
+	cstack = 21, -- C stack overflow: statements or expressions nest too deep
 }
 C.errs = {}
 for _, n in ipairs{ 'code', 'line', 's', 'e', 'tok', 'n', 'n2' } do
@@ -837,6 +846,21 @@ end
 C.errs.arg = M.global(LV, true)
 C.errs.arg2 = M.global(LV, true)
 C.errtag = M.tag(M.functype({}, {}))
+-- The limit error of kind (see E) in the current function, at the current token
+C.limiterr = func(i32, void, function(f, kind)
+	f:loadg(G.clua)
+	f:eqz()
+	f:iff(function()
+		f:ret()
+	end)
+	f:load(kind)
+	f:storeg(C.errs.n)
+	fget(f, 'linedef')
+	f:storeg(C.errs.n2)
+	f:i32(C.E.limit)
+	f:call(C.raise)
+end)
+C.limiterr.name = 'lcode.limiterr'
 -- A compile error at line with name arg, not about the token. arg & n are pushers or nil
 local semerr = func(i32, i32, LV, i32, void, function(f, code, line, arg, n)
 	f:load(code)
@@ -1080,7 +1104,8 @@ C.resolve = func(R.str, i32, void, function(f, name, line)
 	end)
 	f:load(v)
 	f:storeg(G.rvar)
-	-- used from another function: it lives in a box
+	-- used from another function: it lives in a box. Its free gets its index now,
+	-- so frees are numbered in the order their names appear, like C Lua's upvalues
 	f:load(v)
 	vget(f, 'fs')
 	f:loadg(G.cfs)
@@ -1090,6 +1115,10 @@ C.resolve = func(R.str, i32, void, function(f, name, line)
 		f:load(v)
 		f:i32(1)
 		f:structset(var, 'captured')
+		f:load(v)
+		f:refasnonnull()
+		f:call(C.nameidx)
+		f:drop()
 	end)
 end)
 C.resolve.name = 'lcode.resolve'
@@ -1129,6 +1158,13 @@ C.nameidx = func(M.ref(var), i32, function(f, v)
 				f:store(i)
 				f:br(loop)
 			end)
+		end)
+		f:load(n)
+		f:i32(255)
+		f:geu()
+		f:iff(function()
+			f:i32(C.E.lupvals)
+			f:call(C.limiterr)
 		end)
 		f:load(frees)
 		f:load(v)
