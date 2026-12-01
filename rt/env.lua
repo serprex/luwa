@@ -57,22 +57,30 @@ local genesis = func(function(f)
 	local gintern = require('_lex').intern
 	f:call(newtbl)
 	f:storeg(gintern)
-	local names = {}
-	for s in pairs(GS) do
-		names[#names+1] = s
-	end
-	table.sort(names)
-	for _, s in ipairs(names) do
-		f:loadg(gintern)
-		f:loadg(GS[s])
-		f:loadg(GS[s])
-		f:call(tblset)
-	end
-	-- string.sub's one byte strings, the interned statics
-	for b = 0, 255 do
-		f:loadg(GS[string.char(b)])
-	end
-	f:arraynewfixed(alloc.vals, 256)
+	local i = f:locals(i32)
+	local v = f:locals(V)
+	f:loop(function(loop)
+		f:loadg(rt.ostatics)
+		f:load(i)
+		f:arrayget(alloc.vals)
+		f:tee(v)
+		f:reftest(R.str)
+		f:iff(function()
+			f:loadg(gintern)
+			f:load(v)
+			f:load(v)
+			f:call(tblset)
+		end)
+		f:load(i)
+		f:i32(1)
+		f:add()
+		f:tee(i)
+		f:i32(rt.nstatics)
+		f:ltu()
+		f:brif(loop)
+	end)
+	-- string.sub's one byte strings: the first 256 statics
+	f:loadg(rt.ostatics)
 	f:storeg(require('_string').onebyte)
 	f:call(require('stdstr').initclasses)
 end)

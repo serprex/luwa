@@ -1278,7 +1278,8 @@ local function switchframe(f, ctx, scopes, keep)
 	f:tee(ctx.pc.r)
 	f:i32(0)
 	f:lts()
-	retif(f, 1)
+	-- an op eval calls out to gives -1 for eval to return 1, see evalops
+	retif(f, ctx.outlined and -1 or 1)
 	setf(f, 'pc', function() f:load(ctx.pc.r) end)
 	if ctx.jit then
 		-- back to eval, which reads the frame again
@@ -1928,6 +1929,45 @@ end)
 -- passing on its budget in evalbudget. 0 when the host starts eval
 local eval, hookeval
 local evalbudget = M.global(i32, true)
+
+-- Rare ops get a func of their own that eval & hookeval call, so each has less code for V8 to compile.
+-- The func takes eval's locals & gives the pc to go on at, -2 when the top frame changed (eval reads it again),
+-- or -1 when main returned (eval returns 1). Ops with a SetPc stay in eval, it counts down eval's budget
+local evalops = {}
+for _, name in ipairs{
+	'Syscall', 'Concat', 'LoadFunc', 'ErrNNil', 'ToStr',
+	'LoadVarg', 'VargCount', 'AppendVarg', 'ReturnVarg', 'CallVarg', 'ReturnCallVarg', 'AppendCallVarg',
+} do
+	local op = assert(ops[name], name)
+	microbc.walk(microbc.ops[op], function(node)
+		assert(node.op ~= microbc.mops.SetPc, name .. ' has a SetPc, it stays in eval')
+	end)
+	evalops[op] = func(i32, i32, i32, R.bytes, R.vals, R.vals, R.functy, i32,
+	function(f, base, locbase, pc, bc, consts, frees, fn)
+		local ctx = mkcgctx(f, {
+			base = base, locbase = locbase, bc = bc, pc = pc, consts = consts, frees = frees, fn = fn,
+		})
+		ctx.outlined = true
+		local emit = genOp(ctx, op)
+		for _, wty in ipairs(ctx.regtys) do
+			local regdef = ctx.regdef[wty]
+			local rs = table.pack(f:locals(wty, #regdef))
+			for i=1,#regdef do
+				regdef[i].r = rs[i]
+			end
+		end
+		f:block(function(reload)
+			ctx.reload = reload
+			f:block(function(nop)
+				emit({ nop = nop })
+			end)
+			f:load(pc)
+			f:ret()
+		end)
+		f:i32(-2)
+	end)
+end
+
 local function mkeval(hooked) return func(i32, function(f)
 	local base, locbase, pc, at = f:locals(i32, 4)
 	local bc = f:locals(R.bytes)
@@ -1952,7 +1992,26 @@ local function mkeval(hooked) return func(i32, function(f)
 	table.sort(oplist)
 	for _, op in ipairs(oplist) do
 		switchparams[#switchparams+1] = op
-		switchparams[#switchparams+1] = genOp(ctx, op)
+		local out = evalops[op]
+		switchparams[#switchparams+1] = out and function(scopes)
+			f:load(base)
+			f:load(locbase)
+			f:load(pc)
+			f:load(bc)
+			f:load(consts)
+			f:load(frees)
+			f:load(fn)
+			f:call(out)
+			f:tee(pc)
+			f:i32(0)
+			f:ges()
+			f:brif(scopes.nop)
+			f:load(pc)
+			f:i32(-1)
+			f:eq()
+			retif(f, 1)
+			f:br(ctx.reload)
+		end or genOp(ctx, op)
 	end
 	switchparams[#switchparams+1] = 'nop'
 	local handled = {}
