@@ -68,4 +68,6 @@ return {
 	'_gc',
 	'_gcfn',
 	'_gccount',
+	'_tblnew',
+	'_udnew',
 }

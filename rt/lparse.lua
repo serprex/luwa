@@ -32,6 +32,8 @@ for _, fd in ipairs(tokfields) do
 	ahead[fd[1]] = M.global(fd[2], true)
 end
 local ahas = M.global(i32, true)
+-- how deep statements & expressions nest, C Lua's C stack limit stops it at 200
+local level = M.global(i32, true)
 local lexfields = { tok = _lex.tok, val = _lex.val, line = _lex.line, start = _lex.ts, pos = _lex.pos, lnline = _lex.lnline, lnpos = _lex.lnpos }
 -- equal string literals of a chunk are one string, like C Lua's
 local strs = M.global(R.tbl, true)
@@ -165,6 +167,7 @@ local raise = func(i32, void, function(f, code)
 	f:throw(C.errtag)
 end)
 raise.name = 'parse.raise'
+C.raise = raise
 local hooks = {
 	tok = tok,
 	line = curline,
@@ -190,6 +193,49 @@ local hooks = {
 		f:call(raise)
 	end,
 }
+local function levelcheck(f)
+	f:i32(200)
+	f:geu()
+	f:iff(function()
+		f:i32(E.cstack)
+		f:storeg(errs.code)
+		f:throw(C.errtag)
+	end)
+end
+hooks.enter = function(f)
+	f:loadg(level)
+	f:i32(1)
+	f:add()
+	f:storeg(level)
+	f:loadg(level)
+	levelcheck(f)
+end
+hooks.leave = function(f)
+	f:loadg(level)
+	f:i32(1)
+	f:sub()
+	f:storeg(level)
+end
+-- C Lua gives a function 255 registers, for its locals & the values an expression list is working out,
+-- & 200 locals. Errors when the active locals & n more go over limit, kind is for the message
+local limitcheck = func(i32, i32, i32, void, function(f, n, limit, kind)
+	fget(f, 'actives')
+	C.vllen(f)
+	f:load(n)
+	f:add()
+	f:load(limit)
+	f:gtu()
+	f:iff(function()
+		f:load(kind)
+		f:call(C.limiterr)
+	end)
+end)
+limitcheck.name = 'parse.limitcheck'
+local function regcheck(f)
+	f:i32(255)
+	f:i32(E.lregs)
+	f:call(limitcheck)
+end
 local function syntaxerr(f)
 	f:i32(E.syntax)
 	f:call(raise)
@@ -941,6 +987,16 @@ local function emitreturn(f, L)
 	f:i32(-1)
 	f:ne()
 	f:iff(function()
+		-- like C Lua, at most 254 values
+		f:load(L.xn)
+		f:load(L.xr)
+		f:add()
+		f:i32(255)
+		f:geu()
+		f:iff(function()
+			f:i32(E.lrets)
+			f:call(C.limiterr)
+		end)
 		close()
 		op(f, bc.Return)
 	end, function()
@@ -1090,7 +1146,7 @@ local held = { { 'evar', G.evar, C.Rvar }, { 'eglob', G.eglob, i32 }, { 'eattr',
 
 local statlocals = locs(I'line', I'a', I'b', I'c', I'n', I'r', I'xn', I'xr', I'k1', I'ismeth', Vl'fname', Vl's1',
 	Vl'st', Vl'rec', { 'v', C.Rvar }, { 'vl', Rvl }, { 'il', Ril }, { 'nl', Rvl }, { 'kl', Ril }, { 'al', Ril }, I'all',
-	I'sv_glob')
+	I'sv_glob', I'inline')
 for _, h in ipairs(held) do
 	statlocals[#statlocals+1] = { 'h_' .. h[1], h[3] }
 end
@@ -1282,6 +1338,25 @@ local G_ = {
 			act(emitreturn),
 		}),
 		act(function(f, L)
+			-- like C Lua, a block only ends at else, elseif, end, until or <eof>, anything else starts a bad statement
+			f:load(L.ret)
+			f:eqz()
+			f:iff(function()
+				local t = f:locals(i32)
+				tok(f)
+				f:tee(t)
+				f:eqz()
+				for _, k in ipairs{ lex._else, lex._elseif, lex._end, lex._until } do
+					f:load(t)
+					f:i32(k)
+					f:eq()
+					f:bor()
+				end
+				f:eqz()
+				f:iff(function()
+					hooks.unexpected(f, L)
+				end)
+			end)
 			f:load(L.ret)
 			f:load(L.keep)
 			f:bor()
@@ -1328,7 +1403,7 @@ local G_ = {
 			leave(f, L)
 		end),
 	}},
-	Stat = P.rule{ locals = statlocals, body = seq{
+	Stat = P.rule{ level = true, locals = statlocals, body = seq{
 		act(function(f, L)
 			enter(f, L)
 			saveline(f, L)
@@ -1518,6 +1593,11 @@ local G_ = {
 									f:call(C.ilpush)
 									f:call(C.storeheld)
 									inc(f, L.n)
+									-- each target past the first is a level, like C Lua's restassign
+									f:loadg(level)
+									f:load(L.n)
+									f:add()
+									levelcheck(f)
 								end),
 							}),
 							'=',
@@ -1838,7 +1918,8 @@ local G_ = {
 						f:call(C.ilpush)
 					end),
 					m(seq{',', val(lex._ident, pushname)}),
-					'in',
+					-- the iterator call is on the line of the token after in, like C Lua
+					'in', act(function(f, L) curline(f) f:store(L.inline) end),
 					Explist(function(f)
 						-- a 4th value is closed when the loop ends. Not in the prelude, built without the helpers
 						f:i32(3)
@@ -1879,10 +1960,14 @@ local G_ = {
 						op(f, bc.LoadLocal, function() f:load(ts) end)
 						op(f, bc.LoadLocal, function() f:load(tv) end)
 						-- f(s, ctl): 2 args
+						f:loadg(G.curline)
+						f:load(L.inline)
+						f:storeg(G.curline)
 						op(f, bc.Call, function() f:load(nv) end, 1, 2)
 						C.opname(f, function()
 							C.list(f, { function() f:call(S"for iterator 'for iterator'") end }, true)
 						end)
+						f:storeg(G.curline)
 						fget(f, 'actives')
 						C.vllen(f)
 						f:store(L.r)
@@ -2088,7 +2173,12 @@ local G_ = {
 					local nv = f:locals(i32)
 					f:load(L.nl)
 					C.vllen(f)
-					f:store(nv)
+					f:tee(nv)
+					regcheck(f)
+					f:load(nv)
+					f:i32(200)
+					f:i32(E.llocals)
+					f:call(limitcheck)
 					f:load(L.a)
 					f:eqz()
 					f:iff(function()
@@ -2292,6 +2382,12 @@ local G_ = {
 				end)
 			end),
 			',',
+			act(function(f, L)
+				f:load(L.n)
+				f:i32(1)
+				f:add()
+				regcheck(f)
+			end),
 			ExpOr,
 		}),
 		act(function(f, L)
@@ -2305,7 +2401,7 @@ local G_ = {
 	end },
 	ExpOr = shortcircuit(ExpAnd, 'or', bc.JifOrPop),
 	ExpAnd = shortcircuit(Exp, 'and', bc.JifNotOrPop),
-	Exp = P.rule{ locals = locs(Vl'd1'), body = prec{
+	Exp = P.rule{ level = true, locals = locs(Vl'd1'), body = prec{
 		unops = { '-', 'not', '#', '~' },
 		uprio = 12,
 		value = Value,
@@ -2433,7 +2529,23 @@ local G_ = {
 				end)
 				op(f, bc.LoadLocal, function() f:load(t) end)
 				ifpass2(f, function()
-					f:call(S"method '")
+					-- like C Lua's luaK_self: past constant 255, or for a long name, it's a field get
+					f:load(L.s1)
+					f:call(C.konst)
+					f:i32(255)
+					f:gtu()
+					f:load(L.s1)
+					f:refcast(R.str)
+					f:structget(str, 'bytes')
+					f:arraylen()
+					f:i32(40)
+					f:gtu()
+					f:bor()
+					f:iff(M.ref(str), function()
+						f:call(S"field '")
+					end, function()
+						f:call(S"method '")
+					end)
 					f:load(L.s1)
 					f:refcast(R.str)
 					f:call(C.mkdesc)
@@ -2969,6 +3081,8 @@ local compile = func(R.str, LV, LV, i32, LV, LV, LV, LV, function(f, src, source
 				f:storeg(G.desc)
 				f:i32(0)
 				f:storeg(ahas)
+				f:i32(0)
+				f:storeg(level)
 				f:load(src)
 				f:call(_lex.init)
 				f:call(tnext)

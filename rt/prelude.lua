@@ -29,7 +29,7 @@ local table_unpack = table.unpack
 local co_create, co_resume, co_running = coroutine.create, coroutine.resume, coroutine.running
 local math_floor, math_ceil = math.floor, math.ceil
 local pkg = package
-local minint = math.mininteger
+local minint, maxint = math.mininteger, math.maxinteger
 -- prelude functions defined below, set once they are
 local _tonumber, string_rep, string_upper, string_find, string_gsub, string_gmatch, table_concat
 local package_searchpath
@@ -101,13 +101,17 @@ end
 local strmt = { __index = string }
 debug_setmetatable('', strmt)
 
-local function _assert(v, ...)
-	if v then
-		return v, ...
-	elseif _select('#', ...) == 0 then
+local function _assert(...)
+	if ... then
+		return ...
+	end
+	local n = _select('#', ...)
+	if n == 0 then
+		_error("bad argument #1 to 'assert' (value expected)")
+	elseif n == 1 then
 		return _error('assertion failed!', 2)
 	else
-		return _error(..., 2)
+		return _error(_select(2, ...), 2)
 	end
 end
 assert = _assert
@@ -141,15 +145,20 @@ local function argerr(k, name, msg)
 	end
 	_error("bad argument #" .. k .. " to '" .. (site or name) .. "' (" .. msg .. ")")
 end
+-- Userdata standing for light userdata, see debug.upvalueid
+local islight = debug_setmetatable({}, { __mode = 'k' })
 -- Argument checks like C Lua's luaL_check*. What luaL_typeerror calls v: 'no value' when there's no such arg, else its metatable's __name
--- if that's a string, else its type
+-- if that's a string, else its type. A light userdata is 'light userdata'
 local function argtypename(v, none)
 	if none then
 		return 'no value'
 	end
 	local mt = debug_getmetatable(v)
 	local tn = mt and _rawget(mt, '__name')
-	return _type(tn) == 'string' and tn or _type(v)
+	if _type(tn) == 'string' then
+		return tn
+	end
+	return islight[v] and 'light userdata' or _type(v)
 end
 -- argc is how many args a function got, arg n past it is "no value" rather than nil
 local function argtype(v, n, argc)
@@ -1729,7 +1738,7 @@ function string.format(...)
 			elseif conv == 112 then -- p
 				local fl, w = checkformat(fmt, j, k, FL_C, false)
 				local ty = _type(arg)
-				if ty == 'table' or ty == 'function' or ty == 'thread' or ty == 'string' then
+				if ty == 'table' or ty == 'function' or ty == 'thread' or ty == 'string' or ty == 'userdata' then
 					on = on + 1
 					out[on] = padw(fl, w, hexid(arg))
 				else
@@ -2007,26 +2016,47 @@ local function concatrange(t, sep, i, j)
 	local m = i + (j - i) // 2
 	return concatrange(t, sep, i, m) .. sep .. concatrange(t, sep, m + 1, j)
 end
+-- Like ltablib.c's checktab: t is a table, or has a metatable with __index when r, __newindex when w,
+-- & __len when l (a string has a length without it)
+local function checktab(t, n, fname, argc, r, w, l)
+	local ty = _type(t)
+	if ty == 'table' then
+		return
+	end
+	local mt = debug_getmetatable(t)
+	if _type(mt) ~= 'table' or (r and _rawget(mt, '__index') == nil) or (w and _rawget(mt, '__newindex') == nil)
+		or (l and ty ~= 'string' and _rawget(mt, '__len') == nil) then
+		argerr(n, fname, 'table expected, got ' .. argtype(t, n, argc))
+	end
+end
+-- #t as an integer, like luaL_len
+local function lenint(t)
+	local n = #t
+	if math_type(n) == 'integer' then
+		return n
+	end
+	n = tointeger(n)
+	if not n then
+		_error('object length is not an integer')
+	end
+	return n
+end
 function table.concat(...)
 	local t, sep, i, j = ...
 	local argc = _select('#', ...)
-	if _type(t) ~= 'table' then
-		_error("bad argument #1 to 'concat' (table expected, got " .. argtype(t, 1, argc) .. ")")
-	end
+	checktab(t, 1, 'concat', argc, true, false, true)
+	local len = lenint(t)
 	sep = sep == nil and '' or checkstr(sep, 2, 'concat', argc)
 	i = i == nil and 1 or checkint(i, 3, 'concat', argc)
 	if j == nil then
-		j = #t
-		if math_type(j) ~= 'integer' then
-			_error('object length is not an integer')
-		end
+		j = len
 	else
 		j = checkint(j, 4, 'concat', argc)
 	end
 	if i > j then
 		return ''
 	end
-	if debug_getmetatable(t) then
+	if _type(t) ~= 'table' or debug_getmetatable(t) then
 		return concatrange(t, sep, i, j)
 	end
 	local r, bad = tconcat(t, sep, i, j)
@@ -2044,7 +2074,7 @@ utf8.charpattern = "[\0-\x7F\xC2-\xFD][\x80-\xBF]*"
 function table.pack(...)
 	return { n = _select('#', ...), ... }
 end
--- The engine sizes tables itself, so this only checks the args
+local tblnew = _luwa.tblnew
 function table.create(narr, nrec)
 	nrec = nrec or 0
 	_assert(math_type(narr) == 'integer', "bad argument #1 to 'create' (number has no integer representation)")
@@ -2052,11 +2082,15 @@ function table.create(narr, nrec)
 	_assert(narr >= 0 and narr <= 0x7fffffff, "bad argument #1 to 'create' (out of range)")
 	_assert(nrec >= 0 and nrec <= 0x7fffffff, "bad argument #2 to 'create' (out of range)")
 	_assert(nrec <= 1 << 30, "table overflow")
-	return {}
+	if narr > 1 << 26 or nrec > 1 << 25 then
+		_error('not enough memory')
+	end
+	return tblnew(narr, nrec)
 end
 function table.insert(list, ...)
 	local n = _select('#', ...)
-	local e = #list + 1
+	checktab(list, 1, 'insert', n + 1, true, true, true)
+	local e = lenint(list) + 1
 	if n == 1 then
 		list[e] = ...
 	elseif n == 2 then
@@ -2064,7 +2098,7 @@ function table.insert(list, ...)
 		pos = checkint(pos, 2, 'insert', 3)
 		-- pos has to be in 1..e
 		if not ult(pos - 1, e) then
-			_error("bad argument #2 to 'insert' (position out of bounds)")
+			argerr(2, 'insert', 'position out of bounds')
 		end
 		for i = e, pos + 1, -1 do
 			list[i] = list[i-1]
@@ -2074,15 +2108,17 @@ function table.insert(list, ...)
 		_error("wrong number of arguments to 'insert'")
 	end
 end
-function table.remove(list, pos)
-	local size = #list
+function table.remove(...)
+	local list, pos = ...
+	checktab(list, 1, 'remove', _select('#', ...), true, true, true)
+	local size = lenint(list)
 	if pos == nil then
 		pos = size
 	else
 		pos = checkint(pos, 2, 'remove', 2)
 		-- a pos other than size has to be in 1..size+1
 		if pos ~= size and ult(size, pos - 1) then
-			_error("bad argument #2 to 'remove' (position out of bounds)")
+			argerr(2, 'remove', 'position out of bounds')
 		end
 	end
 	local ret = list[pos]
@@ -2093,15 +2129,32 @@ function table.remove(list, pos)
 	list[pos] = nil
 	return ret
 end
-function table.move(a1, f, e, t, a2)
-	a2 = a2 or a1
+function table.move(...)
+	local a1, f, e, t, a2 = ...
+	local argc = _select('#', ...)
+	f = checkint(f, 2, 'move', argc)
+	e = checkint(e, 3, 'move', argc)
+	t = checkint(t, 4, 'move', argc)
+	local same = a2 == nil
+	if same then
+		a2 = a1
+	end
+	checktab(a1, 1, 'move', argc, true, false, false)
+	checktab(a2, same and 1 or 5, 'move', argc, false, true, false)
 	if e >= f then
-		if t > e or t <= f or a1 ~= a2 then
-			for i = 0, e - f do
+		if not (f > 0 or e < maxint + f) then
+			argerr(3, 'move', 'too many elements to move')
+		end
+		local n = e - f + 1
+		if t > maxint - n + 1 then
+			argerr(4, 'move', 'destination wrap around')
+		end
+		if t > e or t <= f or (not same and a1 ~= a2) then
+			for i = 0, n - 1 do
 				a2[t + i] = a1[f + i]
 			end
 		else
-			for i = e - f, 0, -1 do
+			for i = n - 1, 0, -1 do
 				a2[t + i] = a1[f + i]
 			end
 		end
@@ -2109,75 +2162,133 @@ function table.move(a1, f, e, t, a2)
 	return a2
 end
 
--- TODO use a better sort; this fails on a big list of 0s
-local function partitioncmp(list, comp, lo, hi)
-	local pivot, i = list[hi], lo
-	for j = lo, hi-1 do
-		local t = list[j]
-		if comp(t, pivot) then
-			list[j] = list[i]
-			list[i] = t
+-- table.sort, ltablib.c's quicksort: median of 3 pivots, a random pivot after a bad split
+local function lessthan(a, b)
+	return a < b
+end
+local function sortpart(list, lt, lo, up, pivot)
+	local i, j = lo, up - 1
+	while true do
+		i = i + 1
+		local ai = list[i]
+		while lt(ai, pivot) do
+			if i == up - 1 then
+				_error('invalid order function for sorting')
+			end
 			i = i + 1
+			ai = list[i]
+		end
+		j = j - 1
+		local aj = list[j]
+		while lt(pivot, aj) do
+			if j < i then
+				_error('invalid order function for sorting')
+			end
+			j = j - 1
+			aj = list[j]
+		end
+		if j < i then
+			list[up - 1] = ai
+			list[i] = pivot
+			return i
+		end
+		list[i] = aj
+		list[j] = ai
+	end
+end
+local function auxsort(list, lt, lo, up, rnd)
+	while lo < up do
+		local alo, aup = list[lo], list[up]
+		if lt(aup, alo) then
+			list[lo] = aup
+			list[up] = alo
+		end
+		if up - lo == 1 then
+			return
+		end
+		local p
+		if up - lo < 100 or rnd == 0 then
+			p = (lo + up) // 2
+		else
+			local r4 = (up - lo) // 4
+			p = (rnd ~ lo ~ up) % (r4 * 2) + lo + r4
+		end
+		local ap
+		ap, alo = list[p], list[lo]
+		if lt(ap, alo) then
+			list[p] = alo
+			list[lo] = ap
+		else
+			aup = list[up]
+			if lt(aup, ap) then
+				list[p] = aup
+				list[up] = ap
+			end
+		end
+		if up - lo == 2 then
+			return
+		end
+		local pivot = list[p]
+		list[p] = list[up - 1]
+		list[up - 1] = pivot
+		p = sortpart(list, lt, lo, up, pivot)
+		local n
+		if p - lo < up - p then
+			auxsort(list, lt, lo, p - 1, rnd)
+			n = p - lo
+			lo = p + 1
+		else
+			auxsort(list, lt, p + 1, up, rnd)
+			n = up - p
+			up = p - 1
+		end
+		if (up - lo) // 128 > n then
+			rnd = makeseed()
 		end
 	end
-	list[hi] = list[i]
-	list[i] = pivot
-	return i
 end
-local function qsortcmp(list, comp, lo, hi)
-	if lo < hi then
-		local p = partitioncmp(list, comp, lo, hi)
-		qsortcmp(list, comp, lo, p - 1)
-		return qsortcmp(list, comp, p + 1, hi)
-	end
-end
-local function partition(list, lo, hi)
-	local pivot, i = list[hi], lo
-	for j = lo, hi-1 do
-		local t = list[j]
-		if t < pivot then
-			list[j] = list[i]
-			list[i] = t
-			i = i + 1
+function table.sort(...)
+	local list, comp = ...
+	local argc = _select('#', ...)
+	checktab(list, 1, 'sort', argc, true, true, true)
+	local n = lenint(list)
+	if n > 1 then
+		if n >= 0x7fffffff then
+			argerr(1, 'sort', 'array too big')
 		end
-	end
-	list[hi] = list[i]
-	list[i] = pivot
-	return i
-end
-local function qsort(list, lo, hi)
-	if lo < hi then
-		local p = partition(list, lo, hi)
-		qsort(list, lo, p - 1)
-		return qsort(list, p + 1, hi)
-	end
-end
-function table.sort(list, comp)
-	if comp then
-		return qsortcmp(list, comp, 1, #list)
-	else
-		return qsort(list, 1, #list)
+		if comp == nil then
+			comp = lessthan
+		elseif _type(comp) ~= 'function' then
+			argerr(2, 'sort', 'function expected, got ' .. argtype(comp, 2, argc))
+		end
+		auxsort(list, comp, 1, n, 0)
 	end
 end
 
--- Files are tables with iometa as metatable, the host's file number at key FD.
--- TODO a userdata type, type(io.stdout) is 'table' for now
+-- Files are userdata with iometa as metatable. fds has the host's file number of each open one,
+-- popens the ones from io.popen
 local iometa = {}
-local FD = {}
+local fds = debug_setmetatable({}, { __mode = 'k' })
+local popens = debug_setmetatable({}, { __mode = 'k' })
+local udnew = _luwa.udnew
 local function mkfile(fd, popen)
-	return debug_setmetatable({ [FD] = fd, popen = popen }, iometa)
+	local f = udnew(iometa)
+	fds[f] = fd
+	popens[f] = popen
+	return f
 end
 local function io_type(f)
 	if debug_getmetatable(f) == iometa then
-		return f[FD] and 'file' or 'closed file'
+		return fds[f] and 'file' or 'closed file'
 	end
 end
 io.type = io_type
 local function checkfile(f, fname)
-	local fd = debug_getmetatable(f) == iometa and f[FD]
+	local isfile = _type(f) == 'userdata' and debug_getmetatable(f) == iometa
+	local fd = isfile and fds[f]
 	if not fd then
 		_error("bad argument #1 to '" .. fname .. "' (" ..
-			(debug_getmetatable(f) == iometa and 'attempt to use a closed file' or 'FILE* expected') .. ")")
+			(isfile and 'attempt to use a closed file' or 'FILE* expected, got ' .. argtypename(f)) .. ")")
 	end
 	return fd
 end
@@ -2243,8 +2354,8 @@ end
 local function fileclose(f)
 	local fd = checkfile(f, 'close')
 	host('close', fd)
-	f[FD] = nil
-	if f.popen then
+	fds[f] = nil
+	if popens[f] then
 		return true, 'exit', 0
 	end
 	return true
@@ -2281,8 +2392,17 @@ end
 iometa.close = fileclose
 -- local f <close> = io.open(...) closes f, unless it's closed already
 function iometa:__close()
-	if self[FD] then
+	if fds[self] then
 		fileclose(self)
+	end
+end
+function iometa.__gc(...)
+	local f = ...
+	if _type(f) ~= 'userdata' or debug_getmetatable(f) ~= iometa then
+		_error("bad argument #1 to '__gc' (FILE* expected, got " .. argtypename(f, _select('#', ...) == 0) .. ')')
+	end
+	if fds[f] then
+		fileclose(f)
 	end
 end
 function iometa:flush()
@@ -2298,7 +2418,7 @@ function iometa:seek()
 	return nil, 'seek is not supported'
 end
 function iometa:__tostring()
-	if self[FD] then
+	if fds[self] then
 		return 'file (' .. hexid(self) .. ')'
 	end
 	return 'file (closed)'
@@ -2339,7 +2459,7 @@ function io.lines(fname, ...)
 	if not f then
 		_error(err)
 	end
-	return filelines(f, f[FD], true, ...)
+	return filelines(f, fds[f], true, ...)
 end
 function io.close(file)
 	return fileclose(file or io_out)
@@ -2451,11 +2571,15 @@ local function runfin(fin)
 	end
 	infin = false
 end
+-- true while fullgc walks the stack & collects. cleardead makes ids as it goes, which would start autogc again on top
+local ingc = false
 -- A full collect, then the __gc of each object it found unreachable
 local function fullgc()
+	ingc = true
 	gcsync()
 	cleardead()
 	local fin = gccollect()
+	ingc = false
 	if fin then
 		runfin(fin)
 	end
@@ -2463,7 +2587,7 @@ end
 -- for collects the runtime starts on its own, unless collectgarbage'stop'
 local gcstopped = false
 _luwa.gcfn(function()
-	if not gcstopped and not infin then
+	if not gcstopped and not infin and not ingc then
 		fullgc()
 	end
 end)
@@ -2558,14 +2682,15 @@ local CALLTY = 3 -- calltypes.call in frame.lua: the frame under it hasn't start
 -- by the function whose variable it is
 local tbcpush, tbcclose, tbcunwind
 
--- co's frames from the top, as { fn, pc, ty, pend, base, dd, lo }. Frames of outer calls in a call chain
+-- co's frames from the top, as { fn, pc, ty, pend, base, dd, lo, extra }. Frames of outer calls in a call chain
 -- that haven't started are left out, pend counts them under each frame.
 -- base is the slot of param 0, base+dd & base+lo the first vararg & local.
+-- extra counts the __call objects put in front of the args.
 -- With max, stops once list has that many, so errors deep in a recursion don't walk the whole stack
 local function stackof(co, max)
 	local list, n, above = {}, 0, nil
 	while not max or #list < max do
-		local fn, pc, ty, base, dd, lo = _frame(co, n)
+		local fn, pc, ty, base, dd, lo, extra = _frame(co, n)
 		if not pc then
 			break
 		end
@@ -2580,7 +2705,7 @@ local function stackof(co, max)
 				list[#list] = nil
 			end
 		else
-			list[#list+1] = { fn = fn, pc = pc, ty = ty, pend = 0, base = base, dd = dd, lo = lo }
+			list[#list+1] = { fn = fn, pc = pc, ty = ty, pend = 0, base = base, dd = dd, lo = lo, extra = extra }
 		end
 		above = ty
 		n = n + 1
@@ -2653,10 +2778,15 @@ local function currentline(info, pc)
 end
 
 -- "src:line: " for list[i], or '' for builtins. Prelude frames pass it on to their caller
-local function where(list, i)
+-- Position prefix for an error in list[i], like luaL_where. For a runtime error (rt), a stripped function
+-- gives ?:?: like luaG_addinfo
+local function where(list, i, rt)
 	while list[i] do
 		local info = fn_info(list[i].fn)
 		if info then
+			if rt and info.stripped then
+				return '?:?: '
+			end
 			local line = currentline(info, list[i].pc)
 			return line > 0 and info.short_src .. ':' .. line .. ': ' or ''
 		elseif info == false or list[i].fn == nil then
@@ -2689,6 +2819,11 @@ function error(msg, level)
 	return rawerror(msg)
 end
 _error = error
+-- Raise msg as a runtime error of the function that called the caller, like luaG_runerror
+local function rtraise(msg)
+	local list, off = levels(2)
+	return rawerror(where(list, off + 2, true) .. msg)
+end
 
 -- To-be-closed variables. Each coroutine has a list of the values of its <close> variables in scope:
 -- l[2i-1] is a value, l[2i] the frame count when it was declared. The compiler emits calls to tbcpush & tbcclose
@@ -2786,9 +2921,10 @@ function coroutine.wrap(f)
 		return wrapret(c, co_resume(c, ...))
 	end
 end
-local corokill, coroexit = _luwa.corokill, _luwa.coroexit
+local corokill, coroexit, clua = _luwa.corokill, _luwa.coroexit, _luwa.clua
 -- Closes co's variables & leaves it dead. With no co it's the running one, which then ends:
 -- its resume returns true, or false & the error from a __close
+local closedepth = 0
 function coroutine.close(...)
 	local co = ...
 	local cur, ismain = co_running()
@@ -2808,8 +2944,14 @@ function coroutine.close(...)
 	if co_status(co) == 'normal' then
 		_error('cannot close a normal coroutine')
 	end
+	-- closes inside __close of closes, like C Lua's limit of 200 C calls
+	if closedepth >= 200 and clua() then
+		_error('C stack overflow')
+	end
 	local err = corokill(co)
+	closedepth = closedepth + 1
 	local ok, msg = tbccloseall(co, err)
+	closedepth = closedepth - 1
 	if ok and err == nil then
 		return true
 	end
@@ -2818,10 +2960,10 @@ end
 
 -- Called by the Error mop: kind of operation & its operands. Raises the error like C Lua words it.
 -- The op's operand names are in its function's info.names at the op's pc
--- Type name for runtime errors: a table's metatable can name it with a string __name, like C's luaT_objtypename
+-- Type name for runtime errors: a table's or userdata's metatable can name it with a string __name, like C's luaT_objtypename
 local function objtypename(v)
 	local ty = _type(v)
-	if ty == 'table' then
+	if ty == 'table' or ty == 'userdata' then
 		local mt = debug_getmetatable(v)
 		local name = mt and _rawget(mt, '__name')
 		if _type(name) == 'string' then
@@ -2897,7 +3039,7 @@ local function rterror(kind, a, b, c)
 	else
 		msg = 'invalid operation'
 	end
-	return _error(msg, 2)
+	return rtraise(msg)
 end
 -- Called in place of an __index or __newindex function when indexing can't go on, with the value the
 -- walk got to & the key, & for a store the value to store. v can't be indexed, the key to store is nil or NaN,
@@ -2914,13 +3056,41 @@ local function idxerror(v, k, ...)
 	else
 		msg = "'" .. (store and '__newindex' or '__index') .. "' chain too long; possible loop"
 	end
-	return _error(msg, 2)
+	return rtraise(msg)
 end
+-- Events of metamethods an operator calls
+local mmevents = { 'add', 'sub', 'mul', 'mod', 'pow', 'div', 'idiv', 'band', 'bor', 'bxor', 'shl', 'shr',
+	'unm', 'bnot', 'lt', 'le', 'concat', 'len', 'eq' }
 -- Called in place of a value that can't be called, with the value & the args
-local function callerror(v)
+-- Also called with a value whose __call chain is too long
+local function callerror(v, ...)
+	local mt = debug_getmetatable(v)
+	if mt and _rawget(mt, '__call') ~= nil then
+		return rtraise("'__call' chain too long")
+	end
 	local list, off = levels()
 	local name, what = callname(list, off)
-	return _error('attempt to call a ' .. objtypename(v) .. ' value' .. (name and ' (' .. what .. " '" .. name .. "')" or ''), 2)
+	local caller = list[off + 1]
+	local info = not name and caller and fn_info(caller.fn)
+	local names = info and info.names[caller.pc]
+	if names and not names.call then
+		-- an operator's metamethod: the event one of the operands' metatables has v for
+		for k = 1, _select('#', ...) do
+			local mt = debug_getmetatable((_select(k, ...)))
+			if mt then
+				for _, e in _next, mmevents do
+					if _rawget(mt, '__' .. e) == v then
+						name, what = e, 'metamethod'
+						break
+					end
+				end
+			end
+			if name then
+				break
+			end
+		end
+	end
+	return rtraise('attempt to call a ' .. objtypename(v) .. ' value' .. (name and ' (' .. what .. " '" .. name .. "')" or ''))
 end
 
 -- Name of a global function, like C Lua's tracebacks find: 'print', 'string.rep'
@@ -2942,8 +3112,18 @@ end
 -- global name. The 2nd result is how it was called, 'method' when its self isn't counted
 function argsite()
 	local list, i = levels()
-	while list[i + 1] and list[i + 1].fn ~= nil and fn_info(list[i + 1].fn) == nil do
+	local function isprelude(fr)
+		return fr and fr.fn ~= nil and fn_info(fr.fn) == nil
+	end
+	while isprelude(list[i + 1]) do
 		i = i + 1
+		-- a library function called from the prelude, like from C: luaL_argerror names it by its global name
+		if isprelude(list[i + 1]) then
+			local g = globalname(list[i].fn)
+			if g then
+				return g
+			end
+		end
 	end
 	local name, what = callname(list, i)
 	return name or globalname(list[i].fn), what
@@ -2996,6 +3176,13 @@ local function argerror(...)
 	local spec = argspecs[fn]
 	local n = _select('#', ...)
 	local args = { ... }
+	-- like ltablib.c's checktab: anything with __index & __len in its metatable can be unpacked
+	if fn == table_unpack and _type(args[1]) ~= 'table' then
+		local mt = debug_getmetatable(args[1])
+		if _type(mt) == 'table' and _rawget(mt, '__index') ~= nil and _rawget(mt, '__len') ~= nil then
+			return unpackmeta(...)
+		end
+	end
 	local changed = false
 	local cnt = spec and #spec or 0
 	if cnt > 0 and spec.rep and n > cnt then
@@ -3184,6 +3371,7 @@ function debug.getinfo(co, f, what)
 	end
 	if string_find(what, 't', 1, true) then
 		t.istailcall = false
+		t.extraargs = list and list[i].extra or 0
 	end
 	if string_find(what, 'f', 1, true) then
 		t.func = fn
@@ -3362,9 +3550,13 @@ local semerrors = {
 	[19] = function(a, a2, n) return '<goto ' .. a .. '> at line ' .. n .. " jumps into the scope of '" .. a2 .. "'" end,
 	[20] = function() return "cannot use '...' outside a vararg function" end,
 }
+-- by the limit kind, see lcode.lua
+local limitnames = { 'registers (limit is 255)', 'local variables (limit is 200)', 'upvalues (limit is 255)', 'returns (limit is 255)' }
 local function compileerror(chunk, src, code, line, s, e, tok, n, n2, arg, arg2)
 	if code == 4 then
 		return lexerror(chunk, src, n, s, e)
+	elseif code == 21 then
+		return 'C stack overflow'
 	end
 	local msg
 	if code >= 10 then
@@ -3377,6 +3569,9 @@ local function compileerror(chunk, src, code, line, s, e, tok, n, n2, arg, arg2)
 			msg = tokstr(tok) .. ' expected (to close ' .. tokstr(n2) .. ' at line ' .. n .. ') near ' .. near
 		elseif code == 2 then
 			msg = 'unexpected symbol near ' .. near
+		elseif code == 6 then
+			msg = 'too many ' .. limitnames[n] .. ' in ' ..
+				(n2 == 0 and 'main function' or 'function at line ' .. n2) .. ' near ' .. near
 		else
 			msg = 'syntax error near ' .. near
 		end
@@ -3480,7 +3675,7 @@ local function dumpval(st, v)
 				for i = 1, info.nups do
 					ups[i] = '(no name)'
 				end
-				info = { source = '=?', short_src = '?', what = info.what, linedefined = info.linedefined,
+				info = { stripped = true, source = '=?', short_src = '?', what = info.what, linedefined = info.linedefined,
 					lastlinedefined = info.lastlinedefined, lines = {}, names = {}, nparams = info.nparams,
 					isvararg = info.isvararg, nups = info.nups, upnames = ups, locvars = {} }
 			end
@@ -3642,12 +3837,16 @@ local function _load(src, name, mode, env, hasenv)
 		_error("bad argument #2 to 'load' (string expected, got " .. _type(name) .. ")")
 	end
 	if _type(src) == 'function' then
-		-- a function giving pieces until nil or ''
+		-- a function giving pieces until nil or ''. Its errors are load's error message
 		local parts = {}
 		while true do
-			local piece = src()
-			if piece == nil or piece == '' then
+			local ok, piece = _pcall(src)
+			if not ok then
+				return nil, piece
+			elseif piece == nil or piece == '' then
 				break
+			elseif _type(piece) ~= 'string' then
+				return nil, _select(2, _pcall(rtraise, 'reader function must return a string'))
 			end
 			parts[#parts + 1] = piece
 		end
@@ -3710,76 +3909,116 @@ package.cpath = ''
 local loaded = package.loaded
 local preload = {}
 package.preload = preload
--- First file name from path's templates that can be opened, with . in name as /
-function package.searchpath(name, path, sep, rep)
-	sep = sep or '.'
-	rep = rep or '/'
+-- First file name from path's templates that can be opened, with sep in name as rep
+local function searchpath(name, path, sep, rep)
 	if sep ~= '' then
 		name = string_gsub(name, string_gsub(sep, '%p', '%%%0'), (string_gsub(rep, '%%', '%%%%')))
 	end
-	local tried = {}
-	for tmpl in string_gmatch(path, '[^;]+') do
-		local fname = string_gsub(tmpl, '%?', (string_gsub(name, '%%', '%%%%')))
+	path = string_gsub(path, '%?', (string_gsub(name, '%%', '%%%%')))
+	local i = 1
+	while true do
+		local j = string_find(path, ';', i, true)
+		local fname = string_sub(path, i, j and j - 1)
 		local f = io_open(fname)
 		if f then
 			f:close()
 			return fname
 		end
-		tried[#tried + 1] = "\n\tno file '" .. fname .. "'"
+		if not j then break end
+		i = j + 1
 	end
-	return nil, table_concat(tried)
+	return nil, "no file '" .. string_gsub(path, ';', "'\n\tno file '") .. "'"
+end
+function package.searchpath(name, path, sep, rep)
+	name = checkstr(name, 1, 'searchpath', 4)
+	path = checkstr(path, 2, 'searchpath', 4)
+	if sep == nil then sep = '.' else sep = checkstr(sep, 3, 'searchpath', 4) end
+	if rep == nil then rep = '/' else rep = checkstr(rep, 4, 'searchpath', 4) end
+	return searchpath(name, path, sep, rep)
 end
 package_searchpath = package.searchpath
+local function findfile(name, pname)
+	local path = pkg[pname]
+	local ty = _type(path)
+	if ty ~= 'string' and ty ~= 'number' then
+		_error("'package." .. pname .. "' must be a string")
+	end
+	return searchpath(name, path .. '', '.', '/')
+end
+local function searcher_C(name)
+	local fname, err = findfile(name, 'cpath')
+	if not fname then
+		return err
+	end
+	_error("error loading module '" .. name .. "' from file '" .. fname .. "':\n\tdynamic libraries not enabled")
+end
 local searchers = {
 	function(name)
 		local pre = preload[name]
-		if pre then
-			return pre, ':preload:'
+		if pre == nil then
+			return "no field package.preload['" .. name .. "']"
 		end
-		return "\n\tno field package.preload['" .. name .. "']"
+		return pre, ':preload:'
 	end,
 	function(name)
-		local fname, err = package_searchpath(name, pkg.path)
-		if fname then
-			local f, err = _loadfile(fname)
-			if not f then
-				_error("error loading module '" .. name .. "' from file '" .. fname .. "':\n\t" .. err)
-			end
-			return f, fname
-		else
+		local fname, err = findfile(name, 'path')
+		if not fname then
 			return err
 		end
-	end
+		local f, err = _loadfile(fname)
+		if not f then
+			_error("error loading module '" .. name .. "' from file '" .. fname .. "':\n\t" .. err)
+		end
+		return f, fname
+	end,
+	searcher_C,
+	function(name)
+		local dot = string_find(name, '.', 1, true)
+		if not dot then
+			return
+		end
+		return searcher_C(string_sub(name, 1, dot - 1))
+	end,
 }
 package.searchers = searchers
 local function _require(modname)
-	_assert(_type(modname) == 'string' or _type(modname) == 'number', "bad argument #1 to 'require' (string expected)")
-	modname = modname .. ''
+	modname = checkstr(modname, 1, 'require', 1)
 	local lded = loaded[modname]
-	if lded ~= nil then
+	if lded then
 		return lded
 	end
+	local srch = pkg.searchers
+	if _type(srch) ~= 'table' then
+		_error("'package.searchers' must be a table")
+	end
 	local msg = {}
-	for i = 1, #searchers do
-		local f, p = searchers[i](modname)
+	local i = 1
+	while true do
+		local s = _rawget(srch, i)
+		if s == nil then
+			_error("module '" .. modname .. "' not found:\n\t" .. table_concat(msg, '\n\t'))
+		end
+		local f, p = s(modname)
 		if _type(f) == 'function' then
 			local ret = f(modname, p)
 			if ret ~= nil then
 				loaded[modname] = ret
-			elseif loaded[modname] == nil then
+			end
+			if loaded[modname] == nil then
 				loaded[modname] = true
 			end
 			return loaded[modname], p
-		elseif _type(f) == 'string' then
+		elseif _type(f) == 'string' or _type(f) == 'number' then
 			msg[#msg + 1] = f
 		end
+		i = i + 1
 	end
-	return _error("module '" .. modname .. "' not found:" .. table_concat(msg))
 end
 require = _require
 
--- An integer id where Lua gives a light userdata. Same id means same variable
+-- A light userdata for an upvalue, the same one for the same variable. Made from upvalid's integer ids
 local upvalid = _luwa.upvalid
+local lightuds = debug_setmetatable({}, { __mode = 'v' })
 function debug.upvalueid(f, n)
 	if _type(f) ~= 'function' then
 		_error("bad argument #1 to 'upvalueid' (function expected, got " .. _type(f) .. ")")
@@ -3791,7 +4030,38 @@ function debug.upvalueid(f, n)
 	if i < 1 or i > 0x7fffffff then
 		return nil
 	end
-	return upvalid(f, i)
+	local id = upvalid(f, i)
+	if id == nil then
+		return nil
+	end
+	local u = lightuds[id]
+	if not u then
+		u = udnew(nil)
+		lightuds[id] = u
+		islight[u] = true
+	end
+	return u
+end
+-- Userdata here have no user values
+function debug.getuservalue(u, n)
+	if n ~= nil then
+		checkint(n, 2, 'getuservalue', 2)
+	end
+	return nil
+end
+function debug.setuservalue(...)
+	local u, v, n = ...
+	local argc = _select('#', ...)
+	if _type(u) ~= 'userdata' or islight[u] then
+		_error("bad argument #1 to 'setuservalue' (userdata expected, got " .. argtypename(u, argc < 1) .. ')')
+	end
+	if argc < 2 then
+		_error("bad argument #2 to 'setuservalue' (value expected)")
+	end
+	if n ~= nil then
+		checkint(n, 3, 'setuservalue', argc)
+	end
+	return nil
 end
 
 -- Name of f's nth upvalue & whether it has one. Builtins & prelude functions name them ''

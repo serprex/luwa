@@ -8,9 +8,13 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 
 const here = fileURLToPath(import.meta.url);
 const dir = path.join(path.dirname(here), "..", "lua-5.5.1-tests");
+// suite.patch drops checks for behavior we opt out of, files run from a patched copy
+const patchfile = path.join(path.dirname(here), "suite.patch");
+const rundir = path.join(os.tmpdir(), "luwa-suite");
 const timeout = 120000;
 
 // Files that only make sense for C Lua, or that run the whole suite.
@@ -29,6 +33,8 @@ async function freshrt() {
 	const { default: mkrt } = await import("../rt.js");
 	const rt = await mkrt();
 	console.log = () => {}; // rt.js echoes ops through console.log
+	// the suite checks C Lua's limits
+	rt.mod.clua.value = 1;
 	rt.mod.genesis();
 	const env = rt.mod.initPrelude();
 	await rt.evalWait();
@@ -67,7 +73,15 @@ function place(name, msg) {
 	return m ? m[1] : "?";
 }
 
+function patched() {
+	fs.rmSync(rundir, { recursive: true, force: true });
+	fs.cpSync(dir, rundir, { recursive: true });
+	const r = spawnSync("patch", ["-s", "-p1", "-d", rundir, "-i", patchfile], { encoding: "utf8" });
+	if (r.status !== 0) throw new Error("suite.patch didn't apply\n" + (r.stdout || "") + (r.stderr || r.error || ""));
+}
+
 function parent(args) {
+	patched();
 	const verbose = args[0] === "-v";
 	if (verbose) args = args.slice(1);
 	const names = args.length ? args :
@@ -79,7 +93,7 @@ function parent(args) {
 			status = "skip";
 			detail = skip[name];
 		} else {
-			const r = spawnSync(process.execPath, [here, "--one", name], { cwd: dir, timeout, encoding: "utf8", maxBuffer: 1 << 26 });
+			const r = spawnSync(process.execPath, [here, "--one", name], { cwd: rundir, timeout, encoding: "utf8", maxBuffer: 1 << 26 });
 			const out = (r.stdout || "") + (r.stderr || "");
 			const m = /\n@@(PASS|FAIL|TRAP) ?([^]*)$/.exec(r.stdout || "");
 			if (r.error?.code === "ETIMEDOUT" || r.signal === "SIGTERM") {

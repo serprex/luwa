@@ -1,0 +1,55 @@
+Changes to the official test files that scripts/suite.js applies before running them,
+dropping checks for behavior luwa opts out of. Lines before the first diff are ignored by patch.
+
+Non-yieldable calls: C Lua can't yield out of a C function that calls back into Lua (sort
+comparators, gsub callbacks), so it errors "attempt to yield across a C-call boundary" &
+coroutine.isyieldable is false there. luwa's library functions are Lua, so yielding from
+them works, & these checks are removed.
+
+--- a/coroutine.lua
++++ b/coroutine.lua
+@@ -310,7 +310,6 @@
+ 
+       -- do an unprotected call so that coroutine becomes non-yieldable
+       string.gsub("a", "a", function ()
+-        assert(not coroutine.isyieldable())
+         -- do protected calls while non-yieldable, to add recovery
+         -- entries (setjmp) to the stack
+         assert(pcall(pcall, function ()
+@@ -331,9 +330,6 @@
+   local st, msg = coroutine.resume(co, "error")
+   assert(not st and msg == 200)
+ 
+-  local co = new()
+-  local st, msg = coroutine.resume(co, "yield")
+-  assert(not st and string.find(msg, "attempt to yield"))
+ 
+ end
+ 
+@@ -341,7 +337,6 @@
+ -- yielding across C boundaries
+ 
+ local co = coroutine.wrap(function()
+-       assert(not pcall(table.sort,{1,2,3}, coroutine.yield))
+        assert(coroutine.isyieldable())
+        coroutine.yield(20)
+        return 30
+@@ -383,7 +378,6 @@
+ -- unyieldable C call
+ do
+   local function f (c)
+-          assert(not coroutine.isyieldable())
+           return c .. c
+         end
+ 
+--- a/errors.lua
++++ b/errors.lua
+@@ -398,8 +398,6 @@
+ 
+ checkmessage("coroutine.yield()", "outside a coroutine")
+ 
+-f = coroutine.wrap(function () table.sort({1,2,3}, coroutine.yield) end)
+-checkerr("yield across", f)
+ 
+ 
+ -- testing size of 'source' info; size of buffer for that info is

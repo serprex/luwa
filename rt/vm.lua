@@ -1674,6 +1674,8 @@ defMop('Syscall', function(mop, ctx)
 			_gc = std.gc,
 			_gcfn = require('gc').setgcfn,
 			_gccount = require('gc').gccount,
+			_tblnew = std.tblnew,
+			_udnew = std.udnew,
 			_random = function()
 				f:call(rt.random)
 				f:call(alloc.newf64)
