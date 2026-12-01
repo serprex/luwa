@@ -64,4 +64,8 @@ return {
 	'_corokill',
 	'_coroexit',
 	'_fn_get',
+	'_gcsync',
+	'_gc',
+	'_gcfn',
+	'_gccount',
 }

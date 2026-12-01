@@ -1670,6 +1670,10 @@ defMop('Syscall', function(mop, ctx)
 			_gsub = stdstr.gsub,
 			_find = stdstr.find,
 			_fn_get = std.fn_get,
+			_gcsync = std.gcsync,
+			_gc = std.gc,
+			_gcfn = require('gc').setgcfn,
+			_gccount = require('gc').gccount,
 			_random = function()
 				f:call(rt.random)
 				f:call(alloc.newf64)
@@ -1778,6 +1782,8 @@ local eval = func(i32, function(f)
 	local jr = f:locals(i32)
 	-- 1 when JIT code gave back 3: run the top frame here until it switches frames or jumps back
 	local nojit = f:locals(i32)
+	-- the host started this, so nothing is on the wasm stack: a safe time for gc.lua to collect
+	f:call(require('gc').autogc)
 	-- in bytes of bytecode
 	f:i32(0x40000)
 	f:store(budget)

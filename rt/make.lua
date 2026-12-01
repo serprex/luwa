@@ -339,6 +339,7 @@ local function mod()
 		_table = {},
 		_memory = {},
 		_global = {},
+		_late = {},
 		_export = {},
 		_start = nil,
 		_code = {},
@@ -1592,13 +1593,20 @@ function modmeth:func(f)
 	local id = pushid(self._func, fb) + self.fid
 	self.fcache[f] = id
 	self:type(f.fty)
+	if f.late then
+		push(self._late, fb)
+	else
+		self:buildfunc(fb)
+	end
+	return id
+end
+function modmeth:buildfunc(fb)
 	local ps = {}
-	for i=1, #params do
+	for i=1, fb.pcount do
 		ps[i] = i
 	end
-	f.bgen(fb, table.unpack(ps))
+	fb.fn.bgen(fb, table.unpack(ps))
 	fb:popscope()
-	return id
 end
 
 -- A func builder that isn't part of the module, to take pieces of code out of.
@@ -1636,6 +1644,13 @@ local function func(...)
 		params = params,
 		bgen = bgen,
 	}
+end
+
+-- A func whose body is built after every other func in the module, so the body sees all its globals
+local function latefunc(...)
+	local fn = func(...)
+	fn.late = true
+	return fn
 end
 
 -- Give each func in t without a name the name prefix .. key, for the name section.
@@ -1873,6 +1888,14 @@ function modmeth:compile()
 	end
 	if self._start then
 		self:func(self._start)
+	end
+	-- late bodies can use more late funcs, so loop by index
+	do
+		local i = 1
+		while self._late[i] do
+			self:buildfunc(self._late[i])
+			i = i + 1
+		end
 	end
 
 	-- Every section but types is built first, since building them can add types
@@ -2184,6 +2207,7 @@ return {
 	mut = mut,
 	mod = mod,
 	func = func,
+	latefunc = latefunc,
 	namefuncs = namefuncs,
 	funcwhere = funcwhere,
 	global = global,
