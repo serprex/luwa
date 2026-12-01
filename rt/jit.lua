@@ -53,6 +53,8 @@ local L = {}
 local gpos = M.global(i32, true)
 -- where the code section's size goes, filled in by jitend
 local gsec = M.global(i32, true)
+-- Most bytes of code one function gets. V8 can run out of memory compiling a bigger one
+local JITMAX = 256 * 1024
 
 local KIND = { arg = 0, pc = 1, nop = 2, push = 3, pop = 4, peek = 5, flush = 6, jmp = 7,
 	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13 }
@@ -2775,7 +2777,7 @@ local jitbegin = func(i32, i32, function(f, n)
 	copyblob(f, L.owncode)
 	f:i32(L.out)
 end)
--- Add fn's code. When the JIT can't handle fn, its code is just unreachable & this returns 0
+-- Add fn's code. When the JIT can't handle fn, or its code is over JITMAX, its code is just unreachable & this returns 0
 local jitbody = func(R.functy, i32, function(f, fn)
 	local at, ok = f:locals(i32, 2)
 	f:call(pad)
@@ -2783,6 +2785,18 @@ local jitbody = func(R.functy, i32, function(f, fn)
 	f:load(fn)
 	f:call(body)
 	f:tee(ok)
+	f:iff(function()
+		f:loadg(gpos)
+		f:load(at)
+		f:sub()
+		f:i32(JITMAX)
+		f:gtu()
+		f:iff(function()
+			f:i32(0)
+			f:store(ok)
+		end)
+	end)
+	f:load(ok)
 	f:eqz()
 	f:iff(function()
 		f:load(at)
