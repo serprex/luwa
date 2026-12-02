@@ -10,19 +10,21 @@
 //   scripts/realbench.js -x 2         twice the work
 //   scripts/realbench.js --no-native  skip native lua
 //   scripts/realbench.js -j 8         run 8 benches at once (default 1), rows still print in order
+//   scripts/realbench.js --vs dir     also time luwa from another checkout, like a git archive of HEAD
 import path from "node:path";
 import fs from "node:fs";
 import { root, priv, benches } from "./benches.js";
 import { run, pool } from "./pool.js";
 
 const argv = process.argv.slice(2);
-let runs = 3, jobs = 1, scale = 1, native = true;
+let runs = 3, jobs = 1, scale = 1, native = true, vs = null;
 const names = [];
 for (let i = 0; i < argv.length; i++) {
 	if (argv[i] === "-n") runs = +argv[++i];
 	else if (argv[i] === "-j") jobs = +argv[++i];
 	else if (argv[i] === "-x") scale = +argv[++i];
 	else if (argv[i] === "--no-native") native = false;
+	else if (argv[i] === "--vs") vs = path.resolve(argv[++i]);
 	else names.push(argv[i]);
 }
 
@@ -31,6 +33,7 @@ const engines = [
 	["ref", args => ["node", ["--no-warnings", path.join(root, "scripts", "bench.js"), "--wasi", ...args]]],
 ];
 if (native) engines.push(["native", args => ["lua", args]]);
+if (vs) engines.push(["vs", args => ["node", [path.join(vs, "main.js"), ...args]]]);
 
 // AWFY prints its own timings, drop those lines before comparing
 const clean = s => s.split("\n").filter(l => !/\d+us\b/.test(l)).join("\n").trim();
@@ -47,6 +50,8 @@ const todo = benches.filter(([name, dir]) =>
 // One bench's row
 async function row([name, dir, mkargs, skip = []]) {
 	const cwd = path.resolve(priv, dir);
+	// vs is luwa too, so it skips what luwa skips
+	if (skip.includes("luwa")) skip = [...skip, "vs"];
 	const args = mkargs(scale).map(String);
 	const times = engines.map(() => []), outs = engines.map(() => ""), ok = engines.map(() => true);
 	for (let r = 0; r < runs; r++) {
