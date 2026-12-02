@@ -13,11 +13,13 @@ local tbl, vals, i32s, int, float, R, typeof, types = alloc.tbl, alloc.vals, all
 local _obj = require 'obj'
 local hash, eq, hashi64 = _obj.hash, _obj.eq, _obj.hashi64
 
--- Pair index to start probing at, for hash h in a table with cap pairs
+-- Pair index to start probing at, for hash h in a table with cap pairs. cap is always a power of 2
 local function startpair(f, h, cap)
 	f:load(h)
 	f:load(cap)
-	f:remu()
+	f:i32(1)
+	f:sub()
+	f:band()
 end
 
 -- Array slot for key: k-1 when key is an integer k in 1..2^30 (an int, or a float with that value), else -1.
@@ -79,7 +81,9 @@ local function getter(f, tab, h, eqf, found)
 	f:store(cap)
 	h()
 	f:load(cap)
-	f:remu()
+	f:i32(1)
+	f:sub()
+	f:band()
 	f:store(i)
 	f:loop(V, function(loop)
 		f:load(arr)
@@ -543,6 +547,42 @@ local rehash = func(R.tbl, void, function(f, tab)
 	end)
 end)
 
+-- A cache of lookups that went through __index tables, for frame.idxget. MCN entries of 4 slots in mcache:
+-- the first __index table of the walk, the key, the table the key was found in, & its pair index as an i31.
+-- mcepochs has the epoch each entry was made in, only entries from the current epoch count.
+-- A walk sets PROTO in the noflags of each table it goes through, & changing such a table starts a new epoch:
+-- a new key, a nil value set, a table value replaced, or a new metatable. A collect drops the cache
+local MCN = 512
+local PROTO = -0x80000000
+local mcache = M.global(M.refnull(vals), true)
+local mcepochs = M.global(M.refnull(i32s), true)
+local mcepoch = M.global(i32, true)
+
+-- New epoch when table tab has PROTO
+local function newepoch(f, tab)
+	f:load(tab)
+	f:structget(tbl, 'noflags')
+	f:i32(0)
+	f:lts()
+	f:iff(function()
+		f:loadg(mcepoch)
+		f:i32(1)
+		f:add()
+		f:storeg(mcepoch)
+	end)
+end
+
+-- A key was added to tab: clear its noflags but PROTO
+local function addedkey(f, tab)
+	newepoch(f, tab)
+	f:load(tab)
+	f:load(tab)
+	f:structget(tbl, 'noflags')
+	f:i32(PROTO)
+	f:band()
+	f:structset(tbl, 'noflags')
+end
+
 -- Set in the hash part
 local hashset = func(R.tbl, V, V, void, function(f, tab, key, val)
 	local arr = f:locals(R.vals)
@@ -558,7 +598,9 @@ local hashset = func(R.tbl, V, V, void, function(f, tab, key, val)
 	f:load(key)
 	f:call(hash)
 	f:load(cap)
-	f:remu()
+	f:i32(1)
+	f:sub()
+	f:band()
 	f:store(i)
 	f:loop(function(loop)
 		f:load(arr)
@@ -590,9 +632,7 @@ local hashset = func(R.tbl, V, V, void, function(f, tab, key, val)
 			f:load(val)
 			f:arrayset(vals)
 			-- the key could be a metamethod name
-			f:load(tab)
-			f:i32(0)
-			f:structset(tbl, 'noflags')
+			addedkey(f, tab)
 			f:load(tab)
 			f:load(tab)
 			f:structget(tbl, 'hlen')
@@ -624,12 +664,18 @@ local hashset = func(R.tbl, V, V, void, function(f, tab, key, val)
 			f:add()
 			f:tee(i)
 			f:arrayget(vals)
+			f:tee(k)
 			f:refisnull()
 			f:iff(function()
 				-- nil to a value counts as a new key
-				f:load(tab)
-				f:i32(0)
-				f:structset(tbl, 'noflags')
+				addedkey(f, tab)
+			end, function()
+				-- it could be an __index table a cached walk went through
+				f:load(k)
+				f:reftest(M.ref(tbl))
+				f:iff(function()
+					newepoch(f, tab)
+				end)
 			end)
 			f:load(arr)
 			f:load(i)
@@ -932,7 +978,9 @@ local tblnext = func(R.tbl, V, { V, V }, function(f, tab, key)
 			f:load(key)
 			f:call(hash)
 			f:load(cap)
-			f:remu()
+			f:i32(1)
+			f:sub()
+			f:band()
 			f:store(i)
 			f:block(function(found)
 				f:loop(function(loop)
@@ -1052,4 +1100,10 @@ return {
 	tbllen = tbllen,
 	tblnext = tblnext,
 	eqi64 = eqi64,
+	MCN = MCN,
+	PROTO = PROTO,
+	mcache = mcache,
+	mcepochs = mcepochs,
+	mcepoch = mcepoch,
+	newepoch = newepoch,
 }
