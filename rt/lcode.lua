@@ -278,6 +278,10 @@ var:define{
 	{ i32, mut = true, name = 'captured' },
 	{ i32, name = 'key' },
 	{ Rvar, mut = true, name = 'prev' },
+	-- a compile time constant: the EK kind of its value (0 when it isn't one) & the value, like ev.
+	-- It has no slot, loads of it load the value
+	{ i32, mut = true, name = 'ctk' },
+	{ LV, mut = true, name = 'ctv' },
 }
 
 -- A local's debug range
@@ -847,6 +851,54 @@ local function loadki(f, n)
 end
 C.loadki = loadki
 
+-- What kind of expression is held, see Expressions below
+local EK = {
+	stack = 1, -- one value, emitted
+	knil = 2, kfalse = 3, ktrue = 4,
+	const = 5, -- LoadConst ev
+	func = 6, -- a function, ev is its fs
+	varg = 7, -- ...
+	call = 8, -- a call, see the chain below
+	name = 9, -- a variable: evar, eglob & ev its name, eattr its attrib
+	index = 10, -- table & key are on the stack. ed is what made the table, ev the key if it's a name
+}
+C.EK = EK
+
+-- Push constant v of kind k: knil, kfalse, ktrue or const
+C.emitconst = func(i32, LV, void, function(f, k, v)
+	f:load(k)
+	f:i32(EK.knil)
+	f:eq()
+	f:iff(function()
+		op(f, bc.LoadNil)
+		f:ret()
+	end)
+	f:load(k)
+	f:i32(EK.kfalse)
+	f:eq()
+	f:iff(function()
+		op(f, bc.LoadFalse)
+		f:ret()
+	end)
+	f:load(k)
+	f:i32(EK.ktrue)
+	f:eq()
+	f:iff(function()
+		op(f, bc.LoadTrue)
+		f:ret()
+	end)
+	f:load(v)
+	f:reftest(M.ref(M.heap.i31))
+	f:iff(function()
+		f:load(v)
+		f:refcast(M.ref(M.heap.i31))
+		f:i31gets()
+		f:call(loadi31)
+	end, function()
+		loadk(f, function() f:load(v) end)
+	end)
+end)
+
 -- "local 'x'" & such: prefix .. name .. "'"
 local mkdesc = func(M.ref(str), R.str, M.ref(str), function(f, pre, name)
 	local b = f:locals(R.bytes)
@@ -984,6 +1036,8 @@ local function newvar(f, name, vfs, kind, idx, attrib, key, kindlocal)
 	f:i32(0)
 	key(f)
 	f:refnull(var)
+	f:i32(0)
+	f:refnull(M.heap.eq)
 	f:structnew(var)
 end
 -- Put v in scope
@@ -1179,13 +1233,18 @@ C.resolve = func(R.str, i32, void, function(f, name, line)
 	end)
 	f:load(v)
 	f:storeg(G.rvar)
-	-- used from another function: it lives in a box. Its free gets its index now,
-	-- so frees are numbered in the order their names appear, like C Lua's upvalues
+	-- used from another function: it's a free there. Its free gets its index now,
+	-- so frees are numbered in the order their names appear, like C Lua's upvalues.
+	-- A compile time constant is loaded as its value, so it isn't one
 	f:load(v)
 	vget(f, 'fs')
 	f:loadg(G.cfs)
 	f:refeq()
 	f:eqz()
+	f:load(v)
+	vget(f, 'ctk')
+	f:eqz()
+	f:band()
 	f:iff(function()
 		f:load(v)
 		f:i32(1)
@@ -1270,6 +1329,18 @@ C.nameidx = func(M.ref(var), i32, function(f, v)
 	vget(f, 'idx')
 end)
 C.nameidx.name = 'lcode.nameidx'
+-- A captured var lives in a box its closures share. A read only one (const or close) can't change once set,
+-- so closures get its value instead. With clua it's boxed too, so debug.setupvalue changes it for every closure
+C.boxed = func(M.ref(var), i32, function(f, v)
+	f:load(v)
+	vget(f, 'captured')
+	f:load(v)
+	vget(f, 'attrib')
+	f:eqz()
+	f:loadg(G.clua)
+	f:bor()
+	f:band()
+end)
 -- a temp local slot
 function C.newtemp(f)
 	fget(f, 'nlocals')
@@ -1317,13 +1388,31 @@ local function opvar(f, isstore)
 			opname(f, function()
 				list(f, { function()
 					f:load(v)
-					f:i32(0)
-					f:call(S'_ENV')
-					f:call(C.scopedesc)
+					vget(f, 'ctk')
+					f:iff(LV, function()
+						f:refnull(M.heap.eq)
+					end, function()
+						f:load(v)
+						f:i32(0)
+						f:call(S'_ENV')
+						f:call(C.scopedesc)
+					end)
 				end })
 			end)
 			f:ret()
 		end)
+		if not isstore then
+			f:load(v)
+			vget(f, 'ctk')
+			f:iff(function()
+				f:load(v)
+				vget(f, 'ctk')
+				f:load(v)
+				vget(f, 'ctv')
+				f:call(C.emitconst)
+				f:ret()
+			end)
+		end
 		f:load(v)
 		f:call(C.nameidx)
 		f:store(idx)
@@ -1334,16 +1423,23 @@ local function opvar(f, isstore)
 			f:call(emitarg)
 		end
 		f:load(v)
-		vget(f, 'captured')
+		vget(f, 'fs')
+		f:loadg(G.cfs)
+		f:refeq()
+		f:eqz()
 		f:iff(function()
+			-- a boxed free, or the value of a read only one
 			f:load(v)
-			vget(f, 'fs')
-			f:loadg(G.cfs)
-			f:refeq()
-			f:eqz()
+			f:call(C.boxed)
 			f:iff(function()
 				emit(isstore and bc.StoreFreeBox or bc.LoadFreeBox)
 			end, function()
+				emit(bc.LoadFree)
+			end)
+		end, function()
+			f:load(v)
+			f:call(C.boxed)
+			f:iff(function()
 				f:load(v)
 				vget(f, 'kind')
 				f:i32(K.param)
@@ -1353,16 +1449,16 @@ local function opvar(f, isstore)
 				end, function()
 					emit(isstore and bc.StoreLocalBox or bc.LoadLocalBox)
 				end)
-			end)
-		end, function()
-			f:load(v)
-			vget(f, 'kind')
-			f:i32(K.param)
-			f:eq()
-			f:iff(function()
-				emit(isstore and bc.StoreParam or bc.LoadParam)
 			end, function()
-				emit(isstore and bc.StoreLocal or bc.LoadLocal)
+				f:load(v)
+				vget(f, 'kind')
+				f:i32(K.param)
+				f:eq()
+				f:iff(function()
+					emit(isstore and bc.StoreParam or bc.LoadParam)
+				end, function()
+					emit(isstore and bc.StoreLocal or bc.LoadLocal)
+				end)
 			end)
 		end)
 	end)
@@ -1376,10 +1472,22 @@ C.loadvar = func(M.ref(var), i32, R.str, void, function(f, v, glob, name)
 	f:load(name)
 	f:call(C.loadvarraw)
 	ifpass2(f, function()
+		-- a compile time constant is like its value written there, which has no desc
 		f:load(v)
+		vget(f, 'ctk')
+		f:i32(0)
+		f:ne()
 		f:load(glob)
-		f:load(name)
-		f:call(C.scopedesc)
+		f:eqz()
+		f:band()
+		f:iff(LV, function()
+			f:refnull(M.heap.eq)
+		end, function()
+			f:load(v)
+			f:load(glob)
+			f:load(name)
+			f:call(C.scopedesc)
+		end)
 		f:storeg(G.desc)
 	end)
 end)
@@ -1488,7 +1596,7 @@ end)
 -- their own variable
 C.boxvar = func(M.ref(var), void, function(f, v)
 	f:load(v)
-	vget(f, 'captured')
+	f:call(C.boxed)
 	f:load(v)
 	vget(f, 'kind')
 	f:i32(K.loc)
@@ -1571,23 +1679,15 @@ end
 
 -- Expressions. What the last expression parsed made, like lparser.c's expdesc. Most kinds aren't emitted
 -- yet: how many values are wanted, & so what to emit, is only known once whatever comes after is seen.
--- Only the newest expression is ever held, so this is globals
-local EK = {
-	stack = 1, -- one value, emitted
-	knil = 2, kfalse = 3, ktrue = 4,
-	const = 5, -- LoadConst ev
-	func = 6, -- a function, ev is its fs
-	varg = 7, -- ...
-	call = 8, -- a call, see the chain below
-	name = 9, -- a variable: evar, eglob & ev its name, eattr its attrib
-	index = 10, -- table & key are on the stack. ed is what made the table, ev the key if it's a name
-}
-C.EK = EK
+-- Only the newest expression is ever held, so this is globals. The kinds are EK, above
 G.ek = M.global(i32, true)
 G.ev = M.global(LV, true)
 G.evar = M.global(Rvar, true)
 G.eglob = M.global(i32, true)
 G.eattr = M.global(i32, true)
+-- a local statement's last name is const & as many exps as names: Explist leaves its last exp held if
+-- it's a compile time constant, & sets this to 1 then
+G.ctcok = M.global(i32, true)
 -- line where bcgen would emit it, & the line for padding to the count wanted
 G.eline = M.global(i32, true)
 G.epad = M.global(i32, true)
@@ -1770,26 +1870,17 @@ C.discharge = func(i32, i32, function(f, n)
 			f:band()
 			f:band()
 			f:brif(zero)
-			k(EK.knil, function()
-				op(f, bc.LoadNil)
-			end)
-			k(EK.kfalse, function()
-				op(f, bc.LoadFalse)
-			end)
-			k(EK.ktrue, function()
-				op(f, bc.LoadTrue)
-			end)
-			k(EK.const, function()
+			f:loadg(G.ek)
+			f:i32(EK.knil)
+			f:geu()
+			f:loadg(G.ek)
+			f:i32(EK.const)
+			f:leu()
+			f:band()
+			f:iff(function()
+				f:loadg(G.ek)
 				f:loadg(G.ev)
-				f:reftest(M.ref(M.heap.i31))
-				f:iff(function()
-					f:loadg(G.ev)
-					f:refcast(M.ref(M.heap.i31))
-					f:i31gets()
-					f:call(loadi31)
-				end, function()
-					loadk(f, function() f:loadg(G.ev) end)
-				end)
+				f:call(C.emitconst)
 			end)
 			k(EK.func, function()
 				f:loadg(G.ev)
@@ -1944,6 +2035,49 @@ C.discharge = func(i32, i32, function(f, n)
 	f:load(c)
 end)
 C.discharge.name = 'lcode.discharge'
+-- The held expression is a compile time constant: a nil, boolean, number or string, or a name of one.
+-- For a name, ek & ev become its value
+C.ctcheld = func(i32, function(f)
+	f:loadg(G.ek)
+	f:i32(EK.knil)
+	f:geu()
+	f:loadg(G.ek)
+	f:i32(EK.const)
+	f:leu()
+	f:band()
+	f:iff(function()
+		f:i32(1)
+		f:ret()
+	end)
+	f:loadg(G.ek)
+	f:i32(EK.name)
+	f:eq()
+	f:loadg(G.eglob)
+	f:eqz()
+	f:band()
+	f:iff(i32, function()
+		f:loadg(G.evar)
+		f:refasnonnull()
+		vget(f, 'ctk')
+		f:i32(0)
+		f:ne()
+	end, function()
+		f:i32(0)
+	end)
+	f:iff(function()
+		f:loadg(G.evar)
+		f:refasnonnull()
+		vget(f, 'ctk')
+		f:storeg(G.ek)
+		f:loadg(G.evar)
+		f:refasnonnull()
+		vget(f, 'ctv')
+		f:storeg(G.ev)
+		f:i32(1)
+		f:ret()
+	end)
+	f:i32(0)
+end)
 -- Store into the held expression, a name or an index
 C.storeheld = func(function(f)
 	local pl = f:locals(i32)
