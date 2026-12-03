@@ -352,7 +352,25 @@ local std_fn_info = func(function(f)
 	f:call(tmppush)
 end)
 
--- _luwa.seterrfns(errfn, callerrfn, tbcfn, argfn, idxerrfn), see frame.errfn
+-- assert(v, ...): its args when v is true, else argerror raises the error
+local std_assert = func(function(f)
+	f:call(frame.vargc)
+	f:eqz()
+	f:iff(function()
+		raise(f)
+	end)
+	f:i32(0)
+	f:call(frame.varg)
+	f:call(require('obj').truthy)
+	f:eqz()
+	f:iff(function()
+		raise(f)
+	end)
+	f:call(frame.pushvarg)
+	f:drop()
+end)
+
+-- _luwa.seterrfns(errfn, callerrfn, tbcfn, argfn, idxerrfn, inext), see frame.errfn & frame.forstep
 local std_seterrfns = func(function(f)
 	loadparam(f, 0)
 	f:storeg(frame.errfn)
@@ -364,6 +382,8 @@ local std_seterrfns = func(function(f)
 	f:storeg(frame.argfn)
 	loadparam(f, 4)
 	f:storeg(frame.idxerrfn)
+	loadparam(f, 5)
+	f:storeg(frame.inextfn)
 end)
 
 -- _luwa.hook(co, mask, count, runner): when mask isn't nil, set coro co's hook mask & count (vm's hook bits)
@@ -1488,6 +1508,7 @@ return {
 	clua = std_clua,
 	error = std_error,
 	next = std_next,
+	assert = std_assert,
 	pcall = std_pcall,
 	rawset = std_rawset,
 	select = std_select,

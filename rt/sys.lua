@@ -71,4 +71,5 @@ return {
 	'_tblnew',
 	'_udnew',
 	'_hook',
+	'assert',
 }
