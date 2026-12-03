@@ -95,7 +95,7 @@ local function typeofv(f, v)
 end
 
 -- Calls & jumps back to a function count towards compiling it. Past JITHOT the host is asked to.
--- Gives the function's JIT'd code, or null while it has none
+-- Gives the function's JIT'd code, or null while it has none. pc is where its frame carries on, 0 at a jump back
 local JITHOT = 500
 -- How deep JIT'd code calls JIT'd code on the wasm stack, see jitpieces' runframes. Deeper goes through eval
 local JITDEPTH = frame.JITDEPTH
@@ -106,10 +106,10 @@ local function pushnoargs(f)
 		f:refnull(M.heap.eq)
 	end
 end
-local hotcode = func(R.functy, R.jitfty, function(f, fn)
+local hotcode = func(R.functy, i32, R.jitfty, function(f, fn, pc)
 	local cell = f:locals(R.jitcell)
 	local code = f:locals(R.jitfty)
-	local n = f:locals(i32)
+	local n, i = f:locals(i32, 2)
 	f:load(fn)
 	f:structget(functy, 'jit')
 	f:tee(cell)
@@ -134,7 +134,7 @@ local hotcode = func(R.functy, R.jitfty, function(f, fn)
 	f:add()
 	f:tee(n)
 	f:structset(alloc.jitcell, 'hot')
-	-- half way there eval starts noting what it calls, for the JIT to inline
+	-- half way there eval starts noting what it calls & types it sees, for the JIT to inline & guess
 	f:load(n)
 	f:i32(JITHOT // 2)
 	f:eq()
@@ -147,8 +147,58 @@ local hotcode = func(R.functy, R.jitfty, function(f, fn)
 		f:load(fn)
 		f:structget(functy, 'bc')
 		f:arraylen()
+		f:i32(1)
+		f:add()
+		f:load(fn)
+		f:structget(functy, 'paramc')
+		f:add()
+		f:load(fn)
+		f:structget(functy, 'localc')
+		f:add()
 		f:arraynewdefault(vals)
 		f:structset(alloc.jitcell, 'calls')
+	end)
+	-- the top frame is fn's, note its params' types
+	f:load(n)
+	f:i32(JITHOT // 2)
+	f:ges()
+	f:iff(function()
+		-- & after a call the type of its result, by the pc after the call
+		f:load(pc)
+		f:iff(function()
+			f:load(fn)
+			f:load(pc)
+			f:i32(1)
+			f:call(nthtmp)
+			f:call(frame.sawtype)
+		end)
+		f:block(function(done)
+			f:loop(function(again)
+				f:load(i)
+				f:load(fn)
+				f:structget(functy, 'paramc')
+				f:ges()
+				f:brif(done)
+				f:load(fn)
+				f:load(fn)
+				f:structget(functy, 'bc')
+				f:arraylen()
+				f:i32(1)
+				f:add()
+				f:load(i)
+				f:add()
+				getf(f, 'base')
+				f:load(i)
+				f:add()
+				f:call(sget)
+				f:call(frame.sawtype)
+				f:load(i)
+				f:i32(1)
+				f:add()
+				f:store(i)
+				f:br(again)
+			end)
+		end)
 	end)
 	f:load(n)
 	f:i32(JITHOT)
@@ -687,6 +737,20 @@ defEmit('Peek', function(f, mop, ctx)
 	f:i32(1)
 	f:call(nthtmp)
 end)
+defMop('Saw', function(mop, ctx)
+	if ctx.jit or ctx.hooked then
+		return
+	end
+	local v = newreg(ctx, 'obj')
+	resolve(ctx, mop[1])
+	cg(ctx, function(f)
+		f:store(v.r)
+		f:load(ctx.fn.r)
+		f:load(ctx.pc.r)
+		f:load(v.r)
+		f:call(frame.sawtype)
+	end)
+end)
 -- JIT only, the typed ops' mops (microbc's tops). rep is how jit.lua numbers the types: 1 i64, 2 f64
 local reps = { i64 = 1, f64 = 2 }
 defEmit('PopN', function(f, mop, ctx)
@@ -757,6 +821,7 @@ defMop('SetPc', function(mop, ctx)
 			-- go to the JIT'd code once there is some, it can start at any op. hookeval runs none
 			if not ctx.hooked then
 				f:load(ctx.fn.r)
+				f:i32(0)
 				f:call(hotcode)
 				f:refisnull()
 				f:eqz()
@@ -870,23 +935,26 @@ local function defStackSlot(lname, sname, basereg)
 	end)
 end
 defStackSlot('LoadLocal', 'StoreLocal', 'locbase')
-defMop('LoadLocalN', function(mop, ctx)
-	assert(ctx.jit, 'LoadLocalN outside the JIT')
-	local off, k = jitslot(mop[1])
-	cg(ctx, function(f)
-		f:gap{ kind = 'lget', off, k, inner = 1, rep = reps[mop[2]] }
-		f:push(microTypeToWasmType(mop[2]))
+for i, name in ipairs{ 'Param', 'Local' } do
+	local which = i - 1
+	defMop('Load' .. name .. 'N', function(mop, ctx)
+		assert(ctx.jit, 'typed load outside the JIT')
+		local off, k = jitslot(mop[1])
+		cg(ctx, function(f)
+			f:gap{ kind = 'lget', off, k, inner = which, rep = reps[mop[2]] }
+			f:push(microTypeToWasmType(mop[2]))
+		end)
 	end)
-end)
-defMop('StoreLocalN', function(mop, ctx)
-	assert(ctx.jit, 'StoreLocalN outside the JIT')
-	local off, k = jitslot(mop[1])
-	resolve(ctx, mop[2])
-	cg(ctx, function(f)
-		f:gap{ kind = 'lset', off, k, inner = 1, rep = reps[mop[2].out] }
-		f:pop()
+	defMop('Store' .. name .. 'N', function(mop, ctx)
+		assert(ctx.jit, 'typed store outside the JIT')
+		local off, k = jitslot(mop[1])
+		resolve(ctx, mop[2])
+		cg(ctx, function(f)
+			f:gap{ kind = 'lset', off, k, inner = which, rep = reps[mop[2].out] }
+			f:pop()
+		end)
 	end)
-end)
+end
 defStackSlot('LoadParam', 'StoreParam', 'base')
 -- Not nil & not false
 defEmit('Truthy', {'obj'}, function(f, mop, ctx, v)
@@ -2146,6 +2214,7 @@ local function mkeval(hooked) return func(i32, function(f)
 		if not hooked then
 			-- run the function's JIT'd code if it has some, else count towards making it
 			f:load(fn)
+			f:load(pc)
 			f:call(hotcode)
 			f:tee(code)
 			f:refisnull()
@@ -2590,6 +2659,7 @@ local function jitpieces(jm)
 			f:call(sget)
 			f:refcast(R.functy)
 			f:tee(cfn)
+			frame.frd(f, farr, at, 'pc')
 			f:call(hotcode)
 			f:tee(ccode)
 			f:refisnull()
@@ -3301,7 +3371,11 @@ local function jitpieces(jm)
 		for argc = 0, alloc.JITNARG do
 			for retc = 0, alloc.JITNRES do
 				local gen = igens[bix][argc] and igens[bix][argc][retc]
-				icalls[#icalls+1] = gen and slotpiece(function() dcall(argc, bi, gen) end) or false
+				local p = gen and slotpiece(function() dcall(argc, bi, gen) end) or false
+				icalls[#icalls+1] = p
+				if p and retc == 1 and bi.res then
+					p.res = reps[bi.res]
+				end
 			end
 		end
 	end
@@ -3430,7 +3504,8 @@ local function jitpieces(jm)
 		f:call(alloc.newf64)
 		f:pop()
 	end)
-	-- strict 'spec' is for a type that was guessed (see jit.lua): nil is only fine when the function starts
+	-- strict 'spec' is for a type that was guessed (see jit.lua): setsite comes before it. Another type is only fine
+	-- when the value isn't used
 	local function fail(site)
 		f:load(entrystack)
 		f:load(ctx.base.r)
@@ -3439,16 +3514,21 @@ local function jitpieces(jm)
 	end
 	local function other(strict, ty)
 		if strict then
-			f:load(tv)
-			f:refisnull()
 			if strict == 'spec' then
+				f:load(entrystack)
+				f:load(ctx.base.r)
 				f:load(ctx.pc.r)
-				f:eqz()
-				f:band()
+				f:load(cbase)
+				f:call(frame.badentry)
+			else
+				f:load(tv)
+				f:refisnull()
 			end
 			f:eqz()
 			f:iff(function()
-				fail(function() f:i32(-1) end)
+				if strict ~= 'spec' then
+					fail(function() f:i32(-1) end)
+				end
 				f:i32(3)
 				f:ret()
 			end)
@@ -3551,6 +3631,28 @@ local function jitpieces(jm)
 		f:store(cbase)
 		fail(function() f:load(cbase) end)
 	end)
+	local setsite = snippet(function()
+		f:push(i32)
+		f:store(cbase)
+	end)
+	-- a guess was wrong, see frame.typefail. The function it's in (ownfn for this one) & the site are on the stack
+	local ownfn = snippet(function()
+		f:refnull(functy)
+		f:pop()
+	end)
+	local typefail = snippet(function()
+		f:push(R.functy)
+		f:push(i32)
+		f:store(cbase)
+		f:load(entrystack)
+		f:load(ctx.base.r)
+		f:load(cbase)
+		f:call(frame.typefail)
+	end)
+	local getsite = snippet(function()
+		f:load(cbase)
+		f:pop()
+	end)
 	-- is an object an int, a float
 	local isint = snippet(function()
 		f:push(V)
@@ -3629,6 +3731,10 @@ local function jitpieces(jm)
 		deoptend = deoptend,
 		peekn = peekn,
 		failsite = failsite,
+		setsite = setsite,
+		getsite = getsite,
+		ownfn = ownfn,
+		typefail = typefail,
 		isint = isint,
 		isflt = isflt,
 		fnty = bytestr(fnty, 1, #fnty),
