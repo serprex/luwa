@@ -1358,6 +1358,13 @@ callmop('IdxWalkI', frame.idxgeti)
 callmop('NewIdxWalkI', frame.idxseti)
 callmop('StrConcat', _string.strconcat)
 callmop('StrSub', _string.substr)
+callmop('StrFind', require('stdstr').findw)
+callmop('StrMatch', require('stdstr').matchw)
+callmop('StrGsub', require('stdstr').gsubw)
+defEmit('GsubCount', function(f) f:loadg(require('stdstr').gcount) end)
+defEmit('MatchEnd', function(f) f:loadg(require('stdstr').mend) end)
+defEmit('MatchLevel', function(f) f:loadg(require('stdstr').mlevel) end)
+callmop('MatchCap', require('stdstr').capobj)
 callmop('ToString', _string.numtostr)
 callmop('MakeClosure', frame.makeclosure)
 callmop('VargPushN', frame.loadvarg)
@@ -1653,16 +1660,29 @@ defMop('Select', function(mop, ctx)
 		end)
 	end)
 end)
+-- In a builtin inlined at a call (ctx.inargc is the call's argc), the type of an arg In(i) has an argty gap
+-- first. When the types pass knows the arg is an int or a float, jit.lua writes the type there & leaves out
+-- the skip bytes after the gap, the code that works out the type
 defMop('Typeck', function(mop, ctx)
 	local n = #mop
 	local rs = {}
 	for i=1,n do
 		rs[i] = newreg(ctx, 'i32')
 		local v = newreg(ctx, 'obj')
-		resolve(ctx, mop[i])
+		local node = mop[i]
+		resolve(ctx, node)
 		cg(ctx, function(f)
 			f:store(v.r)
-			typeofv(f, v.r)
+			local argc = ctx.inargc
+			if argc and node.op == microbc.mops.In then
+				-- the arg's slot from the op's start, like a pop gap's sp - 1
+				local g = f:gap{ kind = 'argty', sp = node[1] - argc - 1 }
+				typeofv(f, v.r)
+				g.skip = #f.bcode - g.pos
+				assert(g.skip < 256, 'argty: type code too long for its gap')
+			else
+				typeofv(f, v.r)
+			end
 			f:store(rs[i].r)
 		end)
 	end
@@ -1779,6 +1799,10 @@ defMop('Syscall', function(mop, ctx)
 			_coroexit = { sw = stdcoro.coroexit },
 			_gsub = stdstr.gsub,
 			_find = stdstr.find,
+			_smatch = stdstr.smatch,
+			_sfind = stdstr.sfind,
+			_gmstep = stdstr.gmstep,
+			_fmt = stdstr.fmt,
 			_fn_get = std.fn_get,
 			_gcsync = std.gcsync,
 			_gc = std.gc,
@@ -2451,10 +2475,16 @@ local function jitpieces(jm)
 			return genOp(ctx, nil, blk)
 		end
 		igens[bix] = {}
+		local rets = {}
+		for _, retc in ipairs(bi.rets or {}) do
+			rets[retc] = true
+		end
 		for _, argc in ipairs(bi.inline or {}) do
 			igens[bix][argc] = {}
 			for retc = 0, alloc.JITNRES do
-				igens[bix][argc][retc] = gen(argc, retc)
+				if not bi.rets or rets[retc] then
+					igens[bix][argc][retc] = gen(argc, retc)
+				end
 			end
 		end
 		if bi.varg then
@@ -3000,9 +3030,9 @@ local function jitpieces(jm)
 				f:refeq()
 				f:eqz()
 				f:brif(slow)
-				ctx.bail = slow
+				ctx.bail, ctx.inargc = slow, argc
 				gen({})
-				ctx.bail = nil
+				ctx.bail, ctx.inargc = nil, nil
 				f:i32(1)
 				f:store(dinl)
 			end)
