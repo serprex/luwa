@@ -642,7 +642,7 @@ mkMop('ArgErr', function(args)
 end)
 
 -- JIT only, for the typed ops in tops: pop & push a number kept as an i64 or f64 instead of an object,
--- read & write a local kept that way, & a const known to be one
+-- read & write a local or param kept that way, & a const known to be one
 local function numty(t)
 	assert(t == 'i64' or t == 'f64', 'not i64 or f64')
 	return t
@@ -653,12 +653,14 @@ end)
 mkMop('PushN', function(args)
 	return { stmt = true, arg = { numty(out(args[1])) } }
 end)
-mkMop('LoadLocalN', function(args)
-	return { stmt = true, arg = {'i32', 'atom'}, out = numty(args[2]) }
-end)
-mkMop('StoreLocalN', function(args)
-	return { stmt = true, arg = {'i32', numty(out(args[2]))} }
-end)
+for _, v in ipairs{ 'Local', 'Param' } do
+	mkMop('Load' .. v .. 'N', function(args)
+		return { stmt = true, arg = {'i32', 'atom'}, out = numty(args[2]) }
+	end)
+	mkMop('Store' .. v .. 'N', function(args)
+		return { stmt = true, arg = {'i32', numty(out(args[2]))} }
+	end)
+end
 -- const whose index is the 4 byte arg this many bytes past the opcode
 local ConstN = mkMop('ConstN', function(args)
 	return { arg = {'atom', 'atom'}, out = numty(args[2]) }
@@ -685,6 +687,8 @@ local function branchtype(blocks, hasDefault)
 	end
 	return t
 end
+-- eval notes the value's type for the JIT, see alloc.jitcell
+mkMop('Saw', { stmt = true, arg = {'obj'} })
 local IfMop = mkMop('If', {
 	stmt = true,
 	arg = { 'i32' },
@@ -854,7 +858,7 @@ local function op(code, fn)
 end
 -- Typed versions of ops, for the JIT when it knows the types of what an op reads (see jit.lua).
 -- tops[code] is a list of { pat, blk }. pat lists the types of the values the op pops, top first,
--- with pat.l the type of the local in arg 0 & pat.c of the const in arg 0.
+-- with pat.l the type of the local or param in arg 0 & pat.c of the const in arg 0.
 -- A type is 'i64' (an int), 'f64' (a float) or '*' (anything). These versions have no type checks
 local tops = {}
 local function top(code, pat, fn)
@@ -890,14 +894,22 @@ op(bc.StoreLocal, function(b) b:StoreLocal(Arg(0), b:Pop()) end)
 op(bc.LoadFree, function(b) b:Push(LoadFree(Arg(0))) end)
 op(bc.LoadFreeBox, function(b) b:Push(b:Unbox(LoadFree(Arg(0)))) end)
 op(bc.StoreFreeBox, function(b) b:SetBox(LoadFree(Arg(0)), b:Pop()) end)
-op(bc.LoadParamBox, function(b) b:Push(b:Unbox(b:LoadParam(Arg(0)))) end)
+op(bc.LoadParamBox, function(b)
+	local v = b:Unbox(b:LoadParam(Arg(0)))
+	b:Saw(v)
+	b:Push(v)
+end)
 op(bc.StoreParamBox, function(b)
 	local v = b:Pop()
 	b:SetBox(b:LoadParam(Arg(0)), v)
 end)
 op(bc.BoxParam, function(b) b:StoreParam(Arg(0), b:Box(b:LoadParam(Arg(0)))) end)
 op(bc.BoxLocal, function(b) b:StoreLocal(Arg(0), b:Box(Nil())) end)
-op(bc.LoadLocalBox, function(b) b:Push(b:Unbox(b:LoadLocal(Arg(0)))) end)
+op(bc.LoadLocalBox, function(b)
+	local v = b:Unbox(b:LoadLocal(Arg(0)))
+	b:Saw(v)
+	b:Push(v)
+end)
 op(bc.StoreLocalBox, function(b)
 	local v = b:Pop()
 	b:SetBox(b:LoadLocal(Arg(0)), v)
@@ -916,6 +928,8 @@ end)
 for _, t in ipairs{ I, F } do
 	top(bc.LoadLocal, { l = t }, function(b) b:PushN(b:LoadLocalN(Arg(0), t)) end)
 	top(bc.StoreLocal, { t }, function(b) b:StoreLocalN(Arg(0), b:PopN(t)) end)
+	top(bc.LoadParam, { l = t }, function(b) b:PushN(b:LoadParamN(Arg(0), t)) end)
+	top(bc.StoreParam, { t }, function(b) b:StoreParamN(Arg(0), b:PopN(t)) end)
 	top(bc.LoadConst, { c = t }, function(b) b:PushN(ConstN(0, t)) end)
 	top(bc.Pop, { t }, function(b) b:PopN(t) end)
 end
@@ -1433,7 +1447,10 @@ op(bc.Idx, function(b)
 	local recv = b:IdxSelf()
 	b:If(b:IdxCalls(),
 		function(b) b:CallMeta('norm', v, recv, k) end,
-		function(b) b:Push(v) end)
+		function(b)
+			b:Saw(v)
+			b:Push(v)
+		end)
 end)
 top(bc.Idx, { I }, function(b)
 	local k = b:PopN(I)
@@ -1457,7 +1474,8 @@ end)
 -- inline lists the arg counts a Call op can have to get the builtin inlined.
 -- varg: inlined at a CallVarg op with 1 fixed arg, A.nvarg & A.varg(i) read the caller's varargs.
 --   Also at a ReturnCallVarg, where A.exact says the results it gives have to be all of them.
--- one: it always gives 1 result, so it can be inlined at a tail call.
+-- res: it always gives 1 result, so it can be inlined at a tail call. 'i64' or 'f64' when that's most likely an int
+--   or float, else '*'
 -- name is the builtin's name in rt.lua & sys.lua
 local builtins = {}
 local function builtin(name, def)
@@ -1471,7 +1489,7 @@ local function IsHash(s)
 end
 
 builtin('type', {
-	one = true,
+	res = '*',
 	op = bc.BType,
 	vparam = true,
 	inline = { 1 },
@@ -1495,7 +1513,7 @@ builtin('type', {
 	end,
 })
 builtin('math_type', {
-	one = true,
+	res = '*',
 	op = bc.BMathType,
 	params = 1,
 	inline = { 1 },
@@ -1507,7 +1525,7 @@ builtin('math_type', {
 	end,
 })
 builtin('rawequal', {
-	one = true,
+	res = '*',
 	op = bc.BRawequal,
 	params = 2,
 	inline = { 2 },
@@ -1516,7 +1534,7 @@ builtin('rawequal', {
 	end,
 })
 builtin('rawlen', {
-	one = true,
+	res = I,
 	op = bc.BRawlen,
 	params = 1,
 	inline = { 1 },
@@ -1528,7 +1546,7 @@ builtin('rawlen', {
 	end,
 })
 builtin('rawget', {
-	one = true,
+	res = '*',
 	op = bc.BRawget,
 	params = 2,
 	inline = { 2 },
@@ -1540,7 +1558,7 @@ builtin('rawget', {
 	end,
 })
 builtin('math_abs', {
-	one = true,
+	res = '*',
 	op = bc.BMathAbs,
 	params = 1,
 	inline = { 1 },
@@ -1568,10 +1586,10 @@ local function round(fn)
 		}, A.bail)
 	end
 end
-builtin('math_floor', { one = true, op = bc.BMathFloor, params = 1, inline = { 1 }, body = round(Floor) })
-builtin('math_ceil', { one = true, op = bc.BMathCeil, params = 1, inline = { 1 }, body = round(Ceil) })
+builtin('math_floor', { res = I, op = bc.BMathFloor, params = 1, inline = { 1 }, body = round(Floor) })
+builtin('math_ceil', { res = I, op = bc.BMathCeil, params = 1, inline = { 1 }, body = round(Ceil) })
 builtin('math_sqrt', {
-	one = true,
+	res = F,
 	op = bc.BMathSqrt,
 	params = 1,
 	inline = { 1 },
@@ -1583,7 +1601,7 @@ builtin('math_sqrt', {
 	end,
 })
 builtin('setmetatable', {
-	one = true,
+	res = '*',
 	op = bc.BSetmetatable,
 	params = 2,
 	inline = { 2 },
@@ -1610,7 +1628,7 @@ builtin('assert', {
 })
 -- string.byte(s) & string.byte(s, i): one byte, i in 1..#s
 builtin('string_byte', {
-	one = true,
+	res = I,
 	inline = { 1, 2 },
 	body = function(b, A)
 		local function byte(b, s, i)
@@ -1631,7 +1649,7 @@ builtin('string_byte', {
 })
 -- string.char(c): c in 0..255
 builtin('string_char', {
-	one = true,
+	res = '*',
 	inline = { 1 },
 	body = function(b, A)
 		b:Typeck({A.arg(0)}, {
@@ -1647,7 +1665,7 @@ builtin('string_char', {
 })
 -- string.sub(s, i) & string.sub(s, i, j), i & j fitting an i31
 builtin('string_sub', {
-	one = true,
+	res = '*',
 	inline = { 2, 3 },
 	body = function(b, A)
 		local function sub(b, s, i, j)

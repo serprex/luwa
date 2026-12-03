@@ -38,6 +38,45 @@ const cases = [
 	["return 256 >> 4", 16],
 	["return 1 << 64", 0],
 	["return -1 >> 1", 0x7fffffffffffffffn],
+	// types the JIT guesses, & now & then a value of another type
+	[`local N = 60000
+	local function f(a, b, c) local d = a * b if c then d = d + c end return d end
+	local function v(a, ...) local b, c = ... return a * 2 + b * c end
+	local s = 0
+	for i = 1, N do s = s + f(i % 7000 == 0 and 2.5 or i % 7, i % 9000 == 0 and '4' or 3, i % 3) + v(i % 3, 2, 3) end
+	return table.concat({ s, f(2, 3), f(1 << 40, 1 << 30), v(1.5, 2, 3), v(2, 2.5, 3), tostring(pcall(f, nil, 1)) }, ' ')`, "1080072.0 6 0 9.0 11.5 false"],
+	[`local N = 60000
+	local t = { 1, 2, 3, nil, 5 }
+	local x
+	local c, d = 0, 0
+	for i = 1, N do
+		if i % 100 == 0 then x = t[4] elseif i % 10 == 0 then x = t[i % 3 + 1] end
+		if i == N - 50 then t[2] = 0.5 elseif i == N - 20 then t[3] = '7' end
+		if x then c = c + x * 2 else d = d + 1 end
+	end
+	return c .. ' ' .. d`, "216050.0 6000"],
+	[`local N = 60000
+	local function mk(k) return function(x) return x * k + k end end
+	local a, b, c = mk(2), mk(2.5), mk('3')
+	local n, s = 0, 0
+	local function inc(d) n = n + d return n end
+	for i = 1, N do s = s + a(i % 5) inc(1) end
+	for i = 1, N // 2 do s = s + b(i % 5) + c(1) inc(0.5) end
+	n = '5'
+	return s .. ' ' .. inc(1)`, "765000.0 6"],
+	[`local N = 60000
+	local p = setmetatable({}, { __index = function(t, k) return k * 1.5 end })
+	local q = { 1.5, 2.5 }
+	local k = 0
+	local function g(x) k = k + 1 for i = 1, 2 do x = x + 1 end if k == N - 9 then return 'a' end return k % 10000 == 0 and 0.5 or x end
+	local function f(t, k) return t[k] * 2.0 - t[k + 1] end
+	local s, e = 0, 0
+	for i = 1, N do
+		s = s + f(i % 1000 == 0 and p or q, 1)
+		local v = g(i % 3)
+		if v == 'a' then e = e + 1 else s = s + v * 2 end
+	end
+	return s .. ' ' .. e`, "389936.0 1"],
 	// functions the JIT inlines, & now & then something that makes it leave the inlined code
 	[`local N = 60000
 	local function odd(i) return i > N - 300 and i % 7 == 0 end
