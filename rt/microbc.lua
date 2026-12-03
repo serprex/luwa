@@ -606,6 +606,45 @@ local OneByte = mkMop('OneByte', {
 	arg = {'i32'},
 	out = 'obj',
 })
+-- The search of string.match & string.find (stdstr's findw) on s & p from si (from 0), with mode as _luwa.find's
+-- plain: the start from 1, 0 for no match, below 0 for an error. Then MatchEnd is the end (just past the match),
+-- MatchLevel the capture count, & MatchCap(i) capture i from 0, nil when it's unfinished
+mkMop('StrFind', {
+	stmt = true,
+	arg = {'str', 'str', 'i32', 'i32'},
+	out = 'i32',
+})
+-- _luwa.match's search (stdstr's matchw) on s & p from si with the pattern from pi, anchored when anchor is 1,
+-- skipping a match that ends at last (all from 0, last -1 for none). Gives what StrFind does
+mkMop('StrMatch', {
+	stmt = true,
+	arg = {'str', 'str', 'i32', 'i32', 'i32', 'i32'},
+	out = 'i32',
+})
+-- s with its first maxn matches of p replaced by the string repl (stdstr's gsubw): a string, else false or
+-- an error code. GsubCount is then how many it replaced
+mkMop('StrGsub', {
+	alloc = true,
+	arg = {'str', 'str', 'str', 'i32'},
+	out = 'obj',
+})
+mkMop('GsubCount', {
+	stmt = true,
+	out = 'i32',
+})
+mkMop('MatchEnd', {
+	stmt = true,
+	out = 'i32',
+})
+mkMop('MatchLevel', {
+	stmt = true,
+	out = 'i32',
+})
+mkMop('MatchCap', {
+	alloc = true,
+	arg = {'i32'},
+	out = 'obj',
+})
 -- t[i] without metamethods. Nothing in an op changes tables before it reads, so it's pure
 local TblGetI = mkMop('TblGetI', {
 	arg = {'tbl', 'i64'},
@@ -1471,7 +1510,8 @@ end)
 -- its 1 arg is a vararg. Where inlined code bails, the op calls the prelude's argfn instead (ArgErr).
 -- body(b, A) ends each branch with A.ret(b, results) or A.bail(b), which makes the normal call instead.
 -- A.arg(i) is arg i from 0, nil past the args, A.argc how many args, A.retc how many results the call keeps.
--- inline lists the arg counts a Call op can have to get the builtin inlined.
+-- inline lists the arg counts a Call op can have to get the builtin inlined, rets the counts of results it keeps
+-- (any when there's no rets).
 -- varg: inlined at a CallVarg op with 1 fixed arg, A.nvarg & A.varg(i) read the caller's varargs.
 --   Also at a ReturnCallVarg, where A.exact says the results it gives have to be all of them.
 -- res: it always gives 1 result, so it can be inlined at a tail call. 'i64' or 'f64' when that's most likely an int
@@ -1686,6 +1726,167 @@ builtin('string_sub', {
 		end
 		b:Typeck({A.arg(0), A.arg(1), A.arg(2)}, {
 			{types.str, types.int, types.int, function(b, s, i, j) sub(b, s, LoadInt31(i), LoadInt31(j)) end},
+		}, A.bail)
+	end,
+})
+-- s, p & init of _smatch & _sfind, init nil or an int fitting an i31: fn(b, s, p, si) with si from 0 like
+-- the prelude's posrelat, or just nil when init is past the end
+local function findargs(b, A, fn)
+	b:Typeck({A.arg(0), A.arg(1)}, {
+		{types.str, types.str, function(b, s, p)
+			local init = A.arg(2)
+			b:If(IsNull(init), function(b) fn(b, s, p, Int(0)) end, function(b)
+				b:Typeck({init}, {
+					{types.int, function(b, i)
+						local n = LoadStrLen(s)
+						local x = LoadInt31(i)
+						-- negative counts from the end, below 1 is 1. An int struct reads as -2^31 & bails
+						local x1 = Select(Lt(x, Int(0)), Add(Add(n, x), Int(1)), x)
+						local x2 = Select(Lt(x1, Int(1)), Int(1), x1)
+						b:If(Lt(Int(-0x80000000), x), function(b)
+							b:If(Lt(n, Sub(x2, Int(1))),
+								function(b) A.ret(b, {}) end,
+								function(b) fn(b, s, p, Sub(x2, Int(1))) end)
+						end, A.bail)
+					end},
+				}, A.bail)
+			end)
+		end},
+	}, A.bail)
+end
+-- The common cases of _luwa.smatch & _luwa.sfind (stdstr.lua), the same results. The rest bails to them
+builtin('_smatch', {
+	inline = { 3 },
+	rets = { 3 },
+	body = function(b, A)
+		findargs(b, A, function(b, s, p, si)
+			local r = b:StrFind(s, p, si, Int(-1))
+			b:If(Lt(Int(0), r), function(b)
+				local lv = b:MatchLevel()
+				b:If(Eq(lv, Int(0)), function(b)
+					A.ret(b, { b:StrSub(s, r, Sub(b:MatchEnd(), Int(1))) })
+				end, function(b)
+					b:If(Lt(Int(2), lv), A.bail, function(b)
+						local c1 = b:MatchCap(Int(0))
+						b:If(IsNull(c1), A.bail, function(b)
+							b:If(Eq(lv, Int(1)), function(b) A.ret(b, { c1 }) end, function(b)
+								local c2 = b:MatchCap(Int(1))
+								b:If(IsNull(c2), A.bail, function(b) A.ret(b, { c1, c2, True() }) end)
+							end)
+						end)
+					end)
+				end)
+			end, function(b)
+				b:If(Eq(r, Int(0)), function(b) A.ret(b, {}) end, A.bail)
+			end)
+		end)
+	end,
+})
+builtin('_sfind', {
+	inline = { 4 },
+	rets = { 4 },
+	body = function(b, A)
+		findargs(b, A, function(b, s, p, si)
+			local r = b:StrFind(s, p, si, Select(Truthy(A.arg(3)), Int(1), Int(0)))
+			b:If(Lt(Int(0), r), function(b)
+				local lv = b:MatchLevel()
+				b:If(Eq(lv, Int(0)), function(b)
+					A.ret(b, { b:IntObjFromInt(r), b:IntObjFromInt(Sub(b:MatchEnd(), Int(1))) })
+				end, function(b)
+					b:If(Eq(lv, Int(1)), function(b)
+						local c = b:MatchCap(Int(0))
+						b:If(IsNull(c), A.bail, function(b)
+							A.ret(b, { b:IntObjFromInt(r), b:IntObjFromInt(Sub(b:MatchEnd(), Int(1))), c, True() })
+						end)
+					end, A.bail)
+				end)
+			end, function(b)
+				b:If(Eq(r, Int(0)), function(b) A.ret(b, {}) end, A.bail)
+			end)
+		end)
+	end,
+})
+-- _luwa.gsub(s, p, repl, maxn) with maxn nil or fitting an i31, when it gives a string
+builtin('_gsub', {
+	inline = { 4 },
+	rets = { 2 },
+	body = function(b, A)
+		b:Typeck({A.arg(0), A.arg(1), A.arg(2)}, {
+			{types.str, types.str, types.str, function(b, s, p, repl)
+				local function gsub(b, m)
+					local r = b:StrGsub(s, p, repl, m)
+					b:Typeck({r}, {
+						{types.str, function(b, rs) A.ret(b, { rs, b:IntObjFromInt(b:GsubCount()) }) end},
+					}, A.bail)
+				end
+				local maxn = A.arg(3)
+				b:If(IsNull(maxn), function(b) gsub(b, Add(LoadStrLen(s), Int(1))) end, function(b)
+					b:Typeck({maxn}, {
+						{types.int, function(b, mx)
+							-- an int struct reads as -2^31 & bails
+							local m = LoadInt31(mx)
+							b:If(Le(Int(0), m), function(b) gsub(b, m) end, A.bail)
+						end},
+					}, A.bail)
+				end)
+			end},
+		}, A.bail)
+	end,
+})
+-- _luwa.match(s, p, si, pi, anchor, lastmatch) with ints fitting an i31 & no error
+builtin('_match', {
+	inline = { 6 },
+	rets = { 3 },
+	body = function(b, A)
+		b:Typeck({A.arg(0), A.arg(1), A.arg(2), A.arg(3), A.arg(4), A.arg(5)}, {
+			{types.str, types.str, types.int, types.int, types.int, types.int, function(b, s, p, si, pi, anchor, last)
+				-- an int struct reads as -2^31 & bails
+				local si0, pi0 = Sub(LoadInt31(si), Int(1)), Sub(LoadInt31(pi), Int(1))
+				local a = LoadInt31(anchor)
+				b:If(And(And(Le(Int(0), si0), Le(si0, LoadStrLen(s))), And(Le(Int(0), pi0), Le(Int(0), a))), function(b)
+					local r = b:StrMatch(s, p, si0, pi0, a, Sub(LoadInt31(last), Int(1)))
+					b:If(Le(Int(0), r), function(b)
+						A.ret(b, { b:IntObjFromInt(r), b:IntObjFromInt(b:MatchEnd()), b:IntObjFromInt(b:MatchLevel()) })
+					end, A.bail)
+				end, A.bail)
+			end},
+		}, A.bail)
+	end,
+})
+-- _luwa.gmstep(s, p, pos, last) with pos & last fitting an i31
+builtin('_gmstep', {
+	inline = { 4 },
+	rets = { 4 },
+	body = function(b, A)
+		b:Typeck({A.arg(0), A.arg(1), A.arg(2), A.arg(3)}, {
+			{types.str, types.str, types.int, types.int, function(b, s, p, pos, last)
+				-- an int struct reads as -2^31 & bails
+				local si = Sub(LoadInt31(pos), Int(1))
+				b:If(Lt(LoadStrLen(s), si), function(b) A.ret(b, {}) end, function(b)
+					b:If(Le(Int(0), si), function(b)
+						local r = b:StrMatch(s, p, si, Int(0), Int(0), Sub(LoadInt31(last), Int(1)))
+						b:If(Lt(Int(0), r), function(b)
+							local lv = b:MatchLevel()
+							local e = b:IntObjFromInt(b:MatchEnd())
+							b:If(Eq(lv, Int(0)), function(b)
+								A.ret(b, { e, b:StrSub(s, r, Sub(b:MatchEnd(), Int(1))) })
+							end, function(b)
+								b:If(Lt(Int(2), lv), A.bail, function(b)
+									local c1 = b:MatchCap(Int(0))
+									b:If(IsNull(c1), A.bail, function(b)
+										b:If(Eq(lv, Int(1)), function(b) A.ret(b, { e, c1 }) end, function(b)
+											local c2 = b:MatchCap(Int(1))
+											b:If(IsNull(c2), A.bail, function(b) A.ret(b, { e, c1, c2, True() }) end)
+										end)
+									end)
+								end)
+							end)
+						end, function(b)
+							b:If(Eq(r, Int(0)), function(b) A.ret(b, {}) end, A.bail)
+						end)
+					end, A.bail)
+				end)
+			end},
 		}, A.bail)
 	end,
 })

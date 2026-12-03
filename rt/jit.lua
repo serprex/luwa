@@ -60,7 +60,7 @@ local gsec = M.global(i32, true)
 local JITMAX = 256 * 1024
 
 local KIND = { arg = 0, pc = 1, nop = 2, push = 3, pop = 4, peek = 5, flush = 6, jmp = 7,
-	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14 }
+	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14, argty = 15 }
 -- Memory starts with 256 i32s, op number to where its record is (0 for no such op).
 -- A record is these i32s, in bytes from its start, followed by its gaps, GAP bytes each.
 -- A gap's fields are bytes, GSP signed, except GPOS which is 2 bytes
@@ -135,6 +135,9 @@ local function image(jit)
 			putg(at + GPOS, g.pos, 2)
 			if g.kind == 'arg' or g.kind == 'const' or g.kind == 'under' then
 				putg(at + GA, g[1], 1)
+			elseif g.kind == 'argty' then
+				-- how many bytes of code after it to leave out
+				putg(at + GB, g.skip, 1)
 			elseif g.kind == 'jmp' then
 				putg(at + GA, g[1] == 'arg' and 1 or 0, 1)
 				putg(at + GB, g[2], 1)
@@ -5189,6 +5192,39 @@ local body = func(R.functy, i32, function(f, fn)
 				f:arrayget(vals)
 				rep()
 				f:call(constv)
+			end)
+			-- an inlined builtin's arg known to be an int or a float: its type, in place of the GB bytes after
+			-- the gap that work it out, see vm's Typeck. Nothing otherwise, & those bytes run
+			case('argty', function()
+				f:load(live)
+				f:iff(function()
+					get(st, function()
+						f:load(dk)
+						gapi(GSP)
+						f:add()
+					end)
+					f:tee(t)
+					f:i32(1)
+					f:eq()
+					f:load(t)
+					f:i32(2)
+					f:eq()
+					f:bor()
+					f:iff(function()
+						w:i32(function()
+							f:i32(alloc.types.int)
+							f:i32(alloc.types.float)
+							f:load(t)
+							f:i32(1)
+							f:eq()
+							f:select()
+						end)
+						f:load(from)
+						gapi(GB)
+						f:add()
+						f:store(from)
+					end)
+				end)
 			end)
 			case('khash', function()
 				w:i32(function()
