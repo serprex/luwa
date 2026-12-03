@@ -38,6 +38,38 @@ const cases = [
 	["return 256 >> 4", 16],
 	["return 1 << 64", 0],
 	["return -1 >> 1", 0x7fffffffffffffffn],
+	// folded constants give what the ops do at run time: how many differ
+	[`local vals = { '1', '-1', '0', '-7', '0.0', '-0.0', '2^53', 'math.mininteger', '1e308', '0/0', '1.5', '64', '-65', 'nil' }
+	local function run(src)
+		local ok, v = pcall(load(src, '=c'))
+		if not ok then return (v:gsub(" %(local '.'%)", '')) end
+		return math.type(v) == 'float' and string.format('%a', v) or tostring(v)
+	end
+	local bad = 0
+	for _, a in ipairs(vals) do
+		for _, u in ipairs{ '-', '~', 'not ' } do
+			if run('return ' .. u .. '(' .. a .. ')') ~= run('local a = ' .. a .. ' return ' .. u .. 'a') then bad = bad + 1 end
+		end
+		for _, b in ipairs(vals) do
+			for op in ('+ - * / // % ^ & | ~ << >> and or'):gmatch'%S+' do
+				local e = ' return (a ' .. op .. ' b)'
+				if run('local a <const> = ' .. a .. ' local b <const> = ' .. b .. e)
+					~= run('local a, b = ' .. a .. ', ' .. b .. e) then bad = bad + 1 end
+			end
+		end
+	end
+	return bad`, 0],
+	// jumps to jumps
+	[`local r = ''
+	for i = 0, 7 do
+		local a, b, c = i & 1 > 0, i & 2 > 0 and 1 or 3, i & 4 > 0 or nil
+		if a and b < 2 and c then r = r .. 'x' elseif not (a and b < 2) and c then r = r .. 'y' elseif (a or c) and b > 2 then r = r .. 'z'
+		else r = r .. '-' end
+	end
+	return r`, "-z--yyyx"],
+	["local function f() return 1, 2 end return select('#', true and f())", 1],
+	["local n = 0 while true do n = n + 1 if n > 5 then break end end repeat n = n + 1 until true if nil then n = 0 end return n", 7],
+	["local t = { n = 1 } function t:add(n) self.n = self.n + n return self end return t:add(t:add(1).n):add(1).n", 5],
 	// compares & logic
 	["return 1 < 2", true],
 	["return 2 <= 1", false],

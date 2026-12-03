@@ -1662,8 +1662,11 @@ local checkformat <const> = function(fmt, j, k, allowed, prec)
 	return fl, w, p
 end
 
-local FL_C <const>, FL_I <const>, FL_U <const>, FL_X <const>, FL_F <const> = FMINUS, FMINUS | FPLUS | FZERO | FSPACE, FMINUS | FZERO,
-	FMINUS | FALT | FZERO, FMINUS | FPLUS | FALT | FZERO | FSPACE
+local FL_C <const> = FMINUS
+local FL_I <const> = FMINUS | FPLUS | FZERO | FSPACE
+local FL_U <const> = FMINUS | FZERO
+local FL_X <const> = FMINUS | FALT | FZERO
+local FL_F <const> = FMINUS | FPLUS | FALT | FZERO | FSPACE
 
 local host <const> = _luwa.host
 function string.format(...)
