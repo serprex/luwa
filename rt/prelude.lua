@@ -1,4 +1,4 @@
-local _luwa = ...
+local _luwa <const> = ...
 _G = _ENV
 
 math.mininteger = -9223372036854775807 - 1 -- 9223372036854775808 alone is a float
@@ -20,23 +20,23 @@ package.loaded = {
 }
 
 -- capture globals so that behavior doesn't change if rebound
-local _rawget, _rawset, _type = rawget, rawset, type
-local _error, _next, _select, _pcall = error, next, select, pcall
-local debug_getmetatable, debug_setmetatable = debug.getmetatable, debug.setmetatable
-local math_type = math.type
-local string_byte, string_char = string.byte, string.char
+local _rawget <const>, _rawset <const>, _type <const> = rawget, rawset, type
+local _error, _next <const>, _select <const>, _pcall <const> = error, next, select, pcall
+local debug_getmetatable <const>, debug_setmetatable <const> = debug.getmetatable, debug.setmetatable
+local math_type <const> = math.type
+local string_byte <const>, string_char <const> = string.byte, string.char
 local table_unpack = table.unpack
-local co_create, co_resume, co_running = coroutine.create, coroutine.resume, coroutine.running
-local math_floor, math_ceil = math.floor, math.ceil
-local pkg = package
-local minint, maxint = math.mininteger, math.maxinteger
+local co_create <const>, co_resume <const>, co_running <const> = coroutine.create, coroutine.resume, coroutine.running
+local math_floor <const>, math_ceil = math.floor, math.ceil
+local pkg <const> = package
+local minint <const>, maxint <const> = math.mininteger, math.maxinteger
 -- prelude functions defined below, set once they are
 local _tonumber, string_rep, string_upper, string_find, string_gsub, string_gmatch, table_concat
 local package_searchpath
 
 -- A float with an integer value becomes that integer, anything else but an integer gives nil.
 -- A number string converts first
-local function tointeger(x)
+local tointeger <const> = function(x)
 	if _type(x) == 'string' then
 		x = _tonumber(x)
 	end
@@ -101,7 +101,7 @@ end
 local strmt = { __index = string }
 debug_setmetatable('', strmt)
 
-local function _assert(...)
+local _assert <const> = function(...)
 	if ... then
 		return ...
 	end
@@ -118,11 +118,11 @@ assert = _assert
 
 -- table.unpack is native
 table_unpack = table.unpack
-local string_sub = string.sub
-local reinterp = _luwa.reinterp
+local string_sub <const> = string.sub
+local reinterp <const> = _luwa.reinterp
 
 -- string.pack, string.unpack & string.packsize, following lstrlib.c
-local packsizes = {
+local packsizes <const> = {
 	[98] = 1, [66] = 1, -- b B
 	[104] = 2, [72] = 2, -- h H
 	[105] = 4, [73] = 4, -- i I
@@ -134,7 +134,7 @@ local packsizes = {
 local argsite
 -- Raises C Lua's error for a bad arg k of the prelude function the running Lua code called.
 -- Names it like luaL_argerror does, else name
-local function argerr(k, name, msg)
+local argerr <const> = function(k, name, msg)
 	local site, what = argsite()
 	if what == 'method' then
 		-- a method's self isn't counted
@@ -146,10 +146,10 @@ local function argerr(k, name, msg)
 	_error("bad argument #" .. k .. " to '" .. (site or name) .. "' (" .. msg .. ")")
 end
 -- Userdata standing for light userdata, see debug.upvalueid
-local islight = debug_setmetatable({}, { __mode = 'k' })
+local islight <const> = debug_setmetatable({}, { __mode = 'k' })
 -- Argument checks like C Lua's luaL_check*. What luaL_typeerror calls v: 'no value' when there's no such arg, else its metatable's __name
 -- if that's a string, else its type. A light userdata is 'light userdata'
-local function argtypename(v, none)
+local argtypename <const> = function(v, none)
 	if none then
 		return 'no value'
 	end
@@ -161,10 +161,10 @@ local function argtypename(v, none)
 	return islight[v] and 'light userdata' or _type(v)
 end
 -- argc is how many args a function got, arg n past it is "no value" rather than nil
-local function argtype(v, n, argc)
+local argtype <const> = function(v, n, argc)
 	return argtypename(v, n > argc)
 end
-local argexpect = { s = 'string', i = 'number', n = 'number', t = 'table', T = 'table or string', m = 'nil or table' }
+local argexpect <const> = { s = 'string', i = 'number', n = 'number', t = 'table', T = 'table or string', m = 'nil or table' }
 -- v as arg letter c wants it, or nil & what's wrong. none is when there's no such arg
 local function argconv(c, opt, v, none)
 	if none and c == 'v' and not opt then
@@ -208,7 +208,7 @@ local function argconv(c, opt, v, none)
 end
 -- v as arg letter c wants it, else raises C Lua's error for arg n of fname.
 -- none is when there's no such arg
-local function checkarg(c, v, n, fname, none)
+local checkarg <const> = function(c, v, n, fname, none)
 	local x, msg = argconv(c, false, v, none)
 	if msg then
 		argerr(n, fname, msg)
@@ -216,7 +216,7 @@ local function checkarg(c, v, n, fname, none)
 	return x
 end
 -- v as an integer, number strings & floats with an integer value convert
-local function checkint(v, n, fname, argc)
+local checkint <const> = function(v, n, fname, argc)
 	if math_type(v) == 'integer' then
 		return v
 	end
@@ -224,11 +224,11 @@ local function checkint(v, n, fname, argc)
 	return x
 end
 -- v as a float, number strings convert, like luaL_checknumber
-local function checkflt(v, n, fname, argc)
+local checkflt <const> = function(v, n, fname, argc)
 	return checkarg('n', v, n, fname, n > argc) + 0.0
 end
 -- s as a string, numbers turn into strings
-local function checkstr(s, n, fname, argc)
+local checkstr <const> = function(s, n, fname, argc)
 	if _type(s) == 'string' then
 		return s
 	end
@@ -237,7 +237,7 @@ local function checkstr(s, n, fname, argc)
 end
 -- Arg k of string.pack as arg letter c wants it. A number for 'n' is always a float.
 -- A missing arg is nil, as C Lua's pack pushes a nil after its args
-local function packarg(c, k, v)
+local packarg <const> = function(c, k, v)
 	local x = checkarg(c, v, k, 'pack', false)
 	-- only ints get + 0.0, as -0.0 + 0.0 is 0.0
 	if c == 'n' and math_type(x) == 'integer' then
@@ -247,7 +247,7 @@ local function packarg(c, k, v)
 end
 -- Reads one option, like getoption in lstrlib.c.
 -- Gives the next i, option byte, size & maxalign, which '!' sets
-local function sizeopt(fmt, i, maxalign)
+local sizeopt <const> = function(fmt, i, maxalign)
 	local c = string_byte(fmt, i)
 	i = i + 1
 	-- digits after the option, nil if none. Stops before overflow like getnum
@@ -294,7 +294,7 @@ local function sizeopt(fmt, i, maxalign)
 end
 -- One option & the padding to align it at offset total, like getdetails.
 -- Gives the next i, option byte, size, padding & maxalign
-local function packstep(fmt, i, n, total, maxalign, name)
+local packstep <const> = function(fmt, i, n, total, maxalign, name)
 	local c, sz, align
 	i, c, sz, maxalign = sizeopt(fmt, i, maxalign)
 	align = sz
@@ -320,7 +320,7 @@ local function packstep(fmt, i, n, total, maxalign, name)
 	return i, c, sz, pad, maxalign
 end
 -- n bytes of x, bytes past 8 are 255 when neg else 0
-local function intbytes(x, n, little, neg)
+local intbytes <const> = function(x, n, little, neg)
 	local b = {}
 	for j = 0, n - 1 do
 		b[little and j + 1 or n - j] = j < 8 and (x >> (j * 8) & 255) or (neg and 255 or 0)
@@ -328,7 +328,7 @@ local function intbytes(x, n, little, neg)
 	return string_char(table_unpack(b, 1, n))
 end
 -- Reads an int of sz bytes at pos. Bytes past 8 must be sign or zero fill
-local function getint(s, pos, sz, little, signed)
+local getint <const> = function(s, pos, sz, little, signed)
 	local x = 0
 	for j = (sz < 8 and sz or 8) - 1, 0, -1 do
 		x = x << 8 | string_byte(s, little and pos + j or pos + sz - 1 - j)
@@ -511,7 +511,7 @@ function string.unpack(fmt, s, pos)
 	return table_unpack(res)
 end
 
-local function _getmetatable(object)
+local _getmetatable <const> = function(object)
 	object = debug_getmetatable(object)
 	return (_type(object) == 'table' and _rawget(object, '__metatable')) or object
 end
@@ -532,8 +532,8 @@ function setmetatable(table, metatable)
 end
 
 -- Object id as 8 hex digits, what tostring shows in place of an address
-local hexdigits = '0123456789abcdef'
-local function hexid(v)
+local hexdigits <const> = '0123456789abcdef'
+local hexid <const> = function(v)
 	local id = _luwa.objid(v) & 0xffffffff
 	local out = {}
 	for i = 8, 1, -1 do
@@ -543,7 +543,7 @@ local function hexid(v)
 	return '0x' .. string_char(table_unpack(out, 1, 8))
 end
 
-local function _tostring(v)
+local _tostring <const> = function(v)
 	local ty = _type(v)
 	if ty == 'string' then
 		return v
@@ -582,7 +582,7 @@ function tostring(...)
 	return _tostring((...))
 end
 
-local digits = {}
+local digits <const> = {}
 for i=0,9 do
 	digits[48+i] = i
 end
@@ -590,12 +590,12 @@ for i=10,35 do
 	digits[55+i] = i
 	digits[87+i] = i
 end
-local string_unpack = string.unpack
+local string_unpack <const> = string.unpack
 -- whitespace that tonumber skips around a number
-local spaces = { [9] = true, [10] = true, [11] = true, [12] = true, [13] = true, [32] = true }
+local spaces <const> = { [9] = true, [10] = true, [11] = true, [12] = true, [13] = true, [32] = true }
 -- First & last non space position of s, and whether there's a sign there.
 -- Returns i, j, neg, where s[i..j] is what's left after the sign
-local function numbounds(s)
+local numbounds <const> = function(s)
 	local i, j = 1, #s
 	while i <= j and spaces[string_byte(s, i)] do
 		i = i + 1
@@ -611,7 +611,7 @@ local function numbounds(s)
 	return i, j, neg
 end
 -- Count of digits (in base 10, or 16 if hex) starting at s[i], up to j
-local function digitrun(s, i, j, hex)
+local digitrun <const> = function(s, i, j, hex)
 	local n = 0
 	while i + n <= j do
 		local d = digits[string_byte(s, i + n)] -- i + n <= j, so never nil
@@ -623,7 +623,7 @@ local function digitrun(s, i, j, hex)
 	return n
 end
 -- Whether s[i..j] is a Lua numeral, & whether it's a plain decimal integer
-local function isnumeral(s, i, j)
+local isnumeral <const> = function(s, i, j)
 	local hex = false
 	local a, b = string_byte(s, i, i + 1)
 	if i + 1 <= j and a == 48 and (b == 120 or b == 88) then -- 0x
@@ -765,7 +765,7 @@ function math.rad(x)
 	return x * (0x1.921fb54442d18p1/180.)
 end
 -- 2^n as a float, for n in -1022..1023
-local function pow2(n)
+local pow2 <const> = function(n)
 	return reinterp((n + 1023) << 52)
 end
 -- x = m * 2^e, with m in [0.5, 1) or 0. 0, inf & NaN are their own m with e 0
@@ -818,7 +818,7 @@ function math.ldexp(...)
 end
 -- xoshiro256**, same as lua-5.5.1/lmathlib.c, so a given seed gives the same numbers
 local rs0, rs1, rs2, rs3 = 0, 0, 0, 0
-local function nextrand()
+local nextrand <const> = function()
 	local s0, s1 = rs0, rs1
 	local s2, s3 = rs2 ~ s0, rs3 ~ s1
 	local x = s1 * 5
@@ -829,7 +829,7 @@ local function nextrand()
 	rs3 = (s3 << 45) | (s3 >> 19)
 	return res
 end
-local function setseed(n1, n2)
+local setseed <const> = function(n1, n2)
 	rs0, rs1, rs2, rs3 = n1, 0xff, n2, 0
 	-- throw away the first 16 to spread the seed around
 	for i = 1, 16 do
@@ -838,12 +838,12 @@ local function setseed(n1, n2)
 	return n1, n2
 end
 -- C Lua's luaL_makeseed mixes time & an address into 32 bits, we ask the host
-local function makeseed()
+local makeseed <const> = function()
 	return math_floor(_luwa.random() * 0x1p32)
 end
 setseed(makeseed(), 0)
 -- Unsigned compare, same as math.ult
-local function ult(m, n)
+local ult <const> = function(m, n)
 	if m >= 0 then
 		return n < 0 or m < n
 	else
@@ -851,7 +851,7 @@ local function ult(m, n)
 	end
 end
 -- Random integer in [0, n], n unsigned. Masks down to the smallest 2^b-1 >= n, retries when over n
-local function project(ran, n)
+local project <const> = function(ran, n)
 	local lim, sh = n, 1
 	while lim & (lim + 1) ~= 0 do
 		lim = lim | (lim >> sh)
@@ -919,7 +919,7 @@ function string.len(...)
 	return #checkstr(s, 1, 'len', _select('#', ...))
 end
 -- Fallback when a string won't convert: try y's metamethod
-local function smtfb(meth, x, y)
+local smtfb <const> = function(meth, x, y)
 	local yt = _type(y)
 	if yt ~= 'string' then
 		local mt = debug_getmetatable(y)
@@ -998,7 +998,7 @@ function strmt:__unm()
 end
 
 -- Position i of a string of length len, negative counts from the end
-local function posrelat(i, len)
+local posrelat <const> = function(i, len)
 	if i >= 0 then
 		return i
 	elseif -i > len then
@@ -1009,10 +1009,10 @@ local function posrelat(i, len)
 end
 
 -- Largest byte array the wasm engine makes (V8's limit). Past it C Lua would run out of memory
-local MAXSTR = 0x3fffffe0
+local MAXSTR <const> = 0x3fffffe0
 
 -- byte loops are wasm builtins (rt/stdstr.lua)
-local strmap, strrep = _luwa.strmap, _luwa.strrep
+local strmap <const>, strrep <const> = _luwa.strmap, _luwa.strrep
 function string.rep(...)
 	local s, n, sep = ...
 	local argc = _select('#', ...)
@@ -1057,8 +1057,8 @@ end
 -- Lua patterns. The matcher is in wasm (rt/stdstr.lua), a port of lstrlib.c's.
 -- wmatch(s, p, si, pi, anchor, lastmatch) gives start, end (just past the match) & capture count,
 -- start 0 when there's no match, -code for an error. The captures of the last match stay in wasm
-local wmatch, wcapture, wcaptures, wgsub, wfind = _luwa.match, _luwa.capture, _luwa.captures, _luwa.gsub, _luwa.find
-local matcherrs = {
+local wmatch <const>, wcapture <const>, wcaptures <const>, wgsub <const>, wfind <const> = _luwa.match, _luwa.capture, _luwa.captures, _luwa.gsub, _luwa.find
+local matcherrs <const> = {
 	"malformed pattern (ends with '%')",
 	"malformed pattern (missing ']')",
 	"malformed pattern (missing arguments to '%b')",
@@ -1069,7 +1069,7 @@ local matcherrs = {
 	"invalid use of '%' in replacement string",
 	'unfinished capture',
 }
-local function matcherr(code)
+local matcherr <const> = function(code)
 	code = -code
 	if code >= 16 then
 		_error('invalid capture index %' .. (code - 16))
@@ -1078,7 +1078,7 @@ local function matcherr(code)
 end
 
 -- capture i of the last match s..e-1
-local function getcapture(i, s, e)
+local getcapture <const> = function(i, s, e)
 	local v = wcapture(i, s, e)
 	if v == nil then
 		_error('invalid capture index %' .. i)
@@ -1087,14 +1087,14 @@ local function getcapture(i, s, e)
 	end
 	return v
 end
-local function checkcaps(c, ...)
+local checkcaps <const> = function(c, ...)
 	if c == false then
 		_error('unfinished capture')
 	end
 	return c, ...
 end
 -- all the captures of the last match, which has level of them, or the whole match when there are none
-local function getcaptures(level, s, e, whole)
+local getcaptures <const> = function(level, s, e, whole)
 	if level == 0 then
 		if whole then
 			return wcapture(1, s, e)
@@ -1104,11 +1104,11 @@ local function getcaptures(level, s, e, whole)
 	return checkcaps(wcaptures())
 end
 
-local findplain = _luwa.findplain
-local tconcat = _luwa.concat
+local findplain <const> = _luwa.findplain
+local tconcat <const> = _luwa.concat
 -- Where p first matches s from init: start, end (just past the match) & capture count, or nil.
 -- A plain find has no captures
-local function strfind(s, p, init, plain, find)
+local strfind <const> = function(s, p, init, plain, find)
 	if _type(s) ~= 'string' then
 		if _type(s) ~= 'number' then
 			_error("bad argument #1 (string expected)")
@@ -1211,7 +1211,7 @@ end
 string_gmatch = string.gmatch
 -- repl's parts for gsub: strings to copy & capture numbers, 0 for the whole match.
 -- false when repl has a bad %, which is an error only once something matches
-local function replparts(repl)
+local replparts <const> = function(repl)
 	local parts, n, i, rl = {}, 0, 1, #repl
 	while i <= rl do
 		local c = string_byte(repl, i)
@@ -1354,7 +1354,7 @@ end
 string_gsub = string.gsub
 
 -- %q of a string: escapes ", \, newline & control chars, like lstrlib.c
-local function quotestr(s)
+local quotestr <const> = function(s)
 	local out = { '"' }
 	local i, n = 1, #s
 	while i <= n do
@@ -1392,10 +1392,10 @@ local function quotestr(s)
 end
 
 -- Number formats for string.format. wasm gives exact rounded digits (rt/stdstr.lua), these lay them out like C
-local fltdigits, fmtint = _luwa.fltdigits, _luwa.fmtint
+local fltdigits <const>, fmtint <const> = _luwa.fltdigits, _luwa.fmtint
 
 -- a >= 0 with p digits after the point
-local function fmtfixed(a, p)
+local fmtfixed <const> = function(a, p)
 	local d = fltdigits(a, p)
 	if p == 0 then
 		return d
@@ -1408,7 +1408,7 @@ local function fmtfixed(a, p)
 end
 
 -- a >= 0 rounded to n significant digits: the digits & the exponent of the first
-local function sigdigits(a, n)
+local sigdigits <const> = function(a, n)
 	if a == 0 then
 		return string_rep('0', n), 0
 	end
@@ -1423,7 +1423,7 @@ local function sigdigits(a, n)
 	return d, n - 1 - k
 end
 
-local function expstr(x)
+local expstr <const> = function(x)
 	if x < 0 then
 		return x > -10 and '-0' .. -x or x .. ''
 	end
@@ -1431,14 +1431,14 @@ local function expstr(x)
 end
 
 -- a >= 0 as d.ddde+xx with p digits after the point
-local function fmtexp(a, p, alt)
+local fmtexp <const> = function(a, p, alt)
 	local r, x = sigdigits(a, p + 1)
 	local dot = (p > 0 or alt) and '.' or ''
 	return string_sub(r, 1, 1) .. dot .. string_sub(r, 2) .. 'e' .. expstr(x)
 end
 
 -- a >= 0 the way %g does: p significant digits, %e's form when the exponent is under -4 or p or more
-local function fmtgen(a, p, alt)
+local fmtgen <const> = function(a, p, alt)
 	if p == 0 then
 		p = 1
 	end
@@ -1468,7 +1468,7 @@ local function fmtgen(a, p, alt)
 end
 
 -- a >= 0 as 0x1.hhhp+e like glibc's %a, p hex digits after the point (nil for as many as needed)
-local function fmthex(a, p, alt)
+local fmthex <const> = function(a, p, alt)
 	local bits = reinterp(a)
 	local e, frac, lead = bits >> 52, bits & 0xfffffffffffff, 1
 	if a == 0 then
@@ -1509,11 +1509,15 @@ local function fmthex(a, p, alt)
 end
 
 -- Spec flags as bits: - + space # 0
-local FMINUS, FPLUS, FSPACE, FALT, FZERO = 1, 2, 4, 8, 16
-local flagbits = { [45] = FMINUS, [43] = FPLUS, [32] = FSPACE, [35] = FALT, [48] = FZERO }
+local FMINUS <const> = 1
+local FPLUS <const> = 2
+local FSPACE <const> = 4
+local FALT <const> = 8
+local FZERO <const> = 16
+local flagbits <const> = { [45] = FMINUS, [43] = FPLUS, [32] = FSPACE, [35] = FALT, [48] = FZERO }
 
 -- Pads v with spaces to width w, on the right with the - flag
-local function padw(fl, w, v)
+local padw <const> = function(fl, w, v)
 	if #v >= w then
 		return v
 	elseif fl & FMINUS ~= 0 then
@@ -1523,7 +1527,7 @@ local function padw(fl, w, v)
 end
 -- Sign, prefix (like 0x) & body laid out to width w, as C does.
 -- zeros says the 0 flag may pad with zeros, false for inf, nan & ints with a precision
-local function padnum(fl, w, sign, prefix, body, zeros)
+local padnum <const> = function(fl, w, sign, prefix, body, zeros)
 	local n = #sign + #prefix + #body
 	if n >= w then
 		return sign .. prefix .. body
@@ -1534,7 +1538,7 @@ local function padnum(fl, w, sign, prefix, body, zeros)
 	end
 	return string_rep(' ', w - n) .. sign .. prefix .. body
 end
-local function possign(fl)
+local possign <const> = function(fl)
 	if fl & FPLUS ~= 0 then
 		return '+'
 	elseif fl & FSPACE ~= 0 then
@@ -1544,7 +1548,7 @@ local function possign(fl)
 end
 
 -- %d %i %u %o %x %X of integer v
-local function fmtintspec(conv, v, fl, w, p)
+local fmtintspec <const> = function(conv, v, fl, w, p)
 	local sign, prefix, body = '', '', nil
 	if conv == 100 or conv == 105 then
 		if v < 0 then
@@ -1578,7 +1582,7 @@ local function fmtintspec(conv, v, fl, w, p)
 end
 
 -- %a %A %e %E %f %g %G of float v
-local function fmtfltspec(conv, v, fl, w, p)
+local fmtfltspec <const> = function(conv, v, fl, w, p)
 	local upper = conv == 65 or conv == 69 or conv == 71
 	local sign = reinterp(v) < 0 and '-' or possign(fl)
 	local a = v < 0 and -v or v
@@ -1617,7 +1621,7 @@ end
 -- Like lstrlib's checkformat, for the spec fmt[j..k], j at the % & k at the conversion byte:
 -- only flags in allowed (flag bits), a width of up to 2 digits & when prec is set, a precision of up to 2.
 -- Gives the flags, width & precision (nil for none)
-local function checkformat(fmt, j, k, allowed, prec)
+local checkformat <const> = function(fmt, j, k, allowed, prec)
 	local i, fl = j + 1, 0
 	local c = string_byte(fmt, i)
 	while i < k do
@@ -1658,10 +1662,10 @@ local function checkformat(fmt, j, k, allowed, prec)
 	return fl, w, p
 end
 
-local FL_C, FL_I, FL_U, FL_X, FL_F = FMINUS, FMINUS | FPLUS | FZERO | FSPACE, FMINUS | FZERO,
+local FL_C <const>, FL_I <const>, FL_U <const>, FL_X <const>, FL_F <const> = FMINUS, FMINUS | FPLUS | FZERO | FSPACE, FMINUS | FZERO,
 	FMINUS | FALT | FZERO, FMINUS | FPLUS | FALT | FZERO | FSPACE
 
-local host = _luwa.host
+local host <const> = _luwa.host
 function string.format(...)
 	local argc = _select('#', ...)
 	local fmt = ...
@@ -1806,12 +1810,12 @@ end
 
 -- utf8, like lutf8lib.c. Strict unless lax: no surrogates or values past 10FFFF.
 -- Lax allows up to 7FFFFFFF in up to 6 bytes
-local utf8limits = { 0x80, 0x800, 0x10000, 0x200000, 0x4000000 }
-local function iscont(c)
+local utf8limits <const> = { 0x80, 0x800, 0x10000, 0x200000, 0x4000000 }
+local iscont <const> = function(c)
 	return c and c & 0xc0 == 0x80
 end
 -- Gives codepoint & index after it, or nil
-local function utf8dec(s, i, strict)
+local utf8dec <const> = function(s, i, strict)
 	local c = string_byte(s, i)
 	local res
 	if c < 0x80 then
@@ -1842,7 +1846,7 @@ local function utf8dec(s, i, strict)
 	end
 	return res, i + 1
 end
-local function utf8int(x, n, fname)
+local utf8int <const> = function(x, n, fname)
 	local v = tointeger(x)
 	if v == nil then
 		_error("bad argument #" .. n .. " to '" .. fname .. "' (number expected, got " .. _type(x) .. ")")
@@ -1870,7 +1874,7 @@ function utf8.len(s, i, j, lax)
 	end
 	return n
 end
-local function utf8enc(x)
+local utf8enc <const> = function(x)
 	if x < 0x80 then
 		return string_char(x)
 	end
@@ -1992,7 +1996,7 @@ local function utf8iter(strict)
 		return n + 1, cp
 	end
 end
-local utf8strict, utf8lax = utf8iter(true), utf8iter(false)
+local utf8strict <const>, utf8lax <const> = utf8iter(true), utf8iter(false)
 function utf8.codes(s, lax)
 	if iscont(string_byte(s, 1)) then
 		_error("bad argument #1 to 'codes' (invalid UTF-8 code)")
@@ -2018,7 +2022,7 @@ local function concatrange(t, sep, i, j)
 end
 -- Like ltablib.c's checktab: t is a table, or has a metatable with __index when r, __newindex when w,
 -- & __len when l (a string has a length without it)
-local function checktab(t, n, fname, argc, r, w, l)
+local checktab <const> = function(t, n, fname, argc, r, w, l)
 	local ty = _type(t)
 	if ty == 'table' then
 		return
@@ -2030,7 +2034,7 @@ local function checktab(t, n, fname, argc, r, w, l)
 	end
 end
 -- #t as an integer, like luaL_len
-local function lenint(t)
+local lenint <const> = function(t)
 	local n = #t
 	if math_type(n) == 'integer' then
 		return n
@@ -2074,7 +2078,7 @@ utf8.charpattern = "[\0-\x7F\xC2-\xFD][\x80-\xBF]*"
 function table.pack(...)
 	return { n = _select('#', ...), ... }
 end
-local tblnew = _luwa.tblnew
+local tblnew <const> = _luwa.tblnew
 function table.create(narr, nrec)
 	nrec = nrec or 0
 	_assert(math_type(narr) == 'integer', "bad argument #1 to 'create' (number has no integer representation)")
@@ -2163,10 +2167,10 @@ function table.move(...)
 end
 
 -- table.sort, ltablib.c's quicksort: median of 3 pivots, a random pivot after a bad split
-local function lessthan(a, b)
+local lessthan <const> = function(a, b)
 	return a < b
 end
-local function sortpart(list, lt, lo, up, pivot)
+local sortpart <const> = function(list, lt, lo, up, pivot)
 	local i, j = lo, up - 1
 	while true do
 		i = i + 1
@@ -2267,11 +2271,11 @@ end
 
 -- Files are userdata with iometa as metatable. fds has the host's file number of each open one,
 -- popens the ones from io.popen
-local iometa = {}
-local fds = debug_setmetatable({}, { __mode = 'k' })
-local popens = debug_setmetatable({}, { __mode = 'k' })
-local udnew = _luwa.udnew
-local function mkfile(fd, popen)
+local iometa <const> = {}
+local fds <const> = debug_setmetatable({}, { __mode = 'k' })
+local popens <const> = debug_setmetatable({}, { __mode = 'k' })
+local udnew <const> = _luwa.udnew
+local mkfile <const> = function(fd, popen)
 	local f = udnew(iometa)
 	fds[f] = fd
 	popens[f] = popen
@@ -2283,7 +2287,7 @@ local function io_type(f)
 	end
 end
 io.type = io_type
-local function checkfile(f, fname)
+local checkfile <const> = function(f, fname)
 	local isfile = _type(f) == 'userdata' and debug_getmetatable(f) == iometa
 	local fd = isfile and fds[f]
 	if not fd then
@@ -2292,7 +2296,7 @@ local function checkfile(f, fname)
 	end
 	return fd
 end
-local function io_open(filename, mode)
+local io_open <const> = function(filename, mode)
 	_assert(_type(filename) == 'string', "bad argument #1 to 'open' (string expected)")
 	mode = mode or 'r'
 	local fd = host('open', filename, mode)
@@ -2310,11 +2314,11 @@ function io.popen(cmd, mode)
 	end
 	return nil, fd
 end
-local stdin, stdout, stderr = mkfile(0), mkfile(1), mkfile(2)
+local stdin <const>, stdout <const>, stderr = mkfile(0), mkfile(1), mkfile(2)
 io.stdin, io.stdout, io.stderr = stdin, stdout, stderr
 local io_in, io_out = stdin, stdout
 
-local function readfmts(fd, ...)
+local readfmts <const> = function(fd, ...)
 	local n = _select('#', ...)
 	if n == 0 then
 		return host('read', fd, 'l')
@@ -2340,7 +2344,7 @@ local function readfmts(fd, ...)
 	end
 	return table_unpack(res, 1, n)
 end
-local function writeargs(f, fd, ...)
+local writeargs <const> = function(f, fd, ...)
 	for i = 1, _select('#', ...) do
 		local s = _select(i, ...)
 		if _type(s) == 'number' then
@@ -2351,7 +2355,7 @@ local function writeargs(f, fd, ...)
 	end
 	return f
 end
-local function fileclose(f)
+local fileclose <const> = function(f)
 	local fd = checkfile(f, 'close')
 	host('close', fd)
 	fds[f] = nil
@@ -2360,9 +2364,9 @@ local function fileclose(f)
 	end
 	return true
 end
-local function filelines(f, fd, close, ...)
-	local n = _select('#', ...)
-	local fmts = { ... }
+local filelines <const> = function(f, fd, close, ...)
+	local n <const> = _select('#', ...)
+	local fmts <const> = { ... }
 	return function()
 		local fd = checkfile(f, 'lines')
 		local v
@@ -2504,7 +2508,7 @@ end
 
 -- coroutine.wrap is with the to-be-closed variable helpers
 -- the wasm status traps on a non coroutine, so check here
-local co_status = coroutine.status
+local co_status <const> = coroutine.status
 function coroutine.status(co)
 	if _type(co) ~= 'thread' then
 		_error("bad argument #1 to 'status' (coroutine expected)")
@@ -2512,7 +2516,7 @@ function coroutine.status(co)
 	return co_status(co)
 end
 -- prelude runs on the main coroutine, so this is it
-local co_main = co_running()
+local co_main <const> = co_running()
 function coroutine.isyieldable(co)
 	if co == nil then
 		local a, ismain = co_running()
@@ -2548,15 +2552,15 @@ function warn(msg, ...)
 	end
 end
 
-local _warn = warn
-local gcsync, gccollect = _luwa.gcsync, _luwa.gc
+local _warn <const> = warn
+local gcsync <const>, gccollect <const> = _luwa.gcsync, _luwa.gc
 -- set below, once stackof is
 local cleardead
 -- The wasm engine frees memory, but which objects are unreachable is worked out by rt/gc.lua, for weak tables & __gc.
 -- true while __gc runs. collectgarbage does nothing then, like C Lua's
 local infin = false
 -- Run the __gc of each object in fin. Errors in them become warnings
-local function runfin(fin)
+local runfin <const> = function(fin)
 	infin = true
 	for i = 1, #fin do
 		local o = fin[i]
@@ -2574,7 +2578,7 @@ end
 -- true while fullgc walks the stack & collects. cleardead makes ids as it goes, which would start autogc again on top
 local ingc = false
 -- A full collect, then the __gc of each object it found unreachable
-local function fullgc()
+local fullgc <const> = function()
 	ingc = true
 	gcsync()
 	cleardead()
@@ -2591,12 +2595,12 @@ _luwa.gcfn(function()
 		fullgc()
 	end
 end)
-local gccount = _luwa.gccount
+local gccount <const> = _luwa.gccount
 
 -- Other options only answer like Lua would
-local gcopts = { collect = 0, stop = 0, restart = 0, step = true }
+local gcopts <const> = { collect = 0, stop = 0, restart = 0, step = true }
 local gcmode = 'incremental'
-local gcparams = { minormul = 20, majorminor = 50, minormajor = 70, pause = 200, stepmul = 200, stepsize = 13 }
+local gcparams <const> = { minormul = 20, majorminor = 50, minormajor = 70, pause = 200, stepmul = 200, stepsize = 13 }
 function collectgarbage(opt, name, value)
 	opt = opt or 'collect'
 	if infin then
@@ -2656,7 +2660,7 @@ end
 local _pairs = pairs
 
 -- ipairs' iterator: key then value, stops at the first nil
-local function inext(a, b)
+local inext <const> = function(a, b)
 	b = b + 1
 	local v = a[b]
 	if v ~= nil then
@@ -2674,12 +2678,12 @@ end
 -- (_luwa.frame) & the info table load gives each function (_luwa.fn_info).
 -- Functions without info are builtins (info false) or prelude Lua (nil). Prelude functions stand in
 -- for C functions, so errors they raise get the position of the Lua code calling them
-local rawerror = _error
-local _frame, fn_info = _luwa.frame, _luwa.fn_info
-local string_find, string_match = string.find, string.match
-local CALLTY = 3 -- calltypes.call in frame.lua: the frame under it hasn't started yet
+local rawerror <const> = _error
+local _frame <const>, fn_info <const> = _luwa.frame, _luwa.fn_info
+local string_find <const>, string_match <const> = string.find, string.match
+local CALLTY <const> = 3 -- calltypes.call in frame.lua: the frame under it hasn't started yet
 -- frame.TAILBIT: a frame's extra has it when it came from a tail call, the rest counts __call objects
-local TAILBIT = 0x10000
+local TAILBIT <const> = 0x10000
 -- To-be-closed variable helpers, defined below. Their frames are hidden, so __close looks called
 -- by the function whose variable it is
 local tbcpush, tbcclose, tbcunwind
@@ -2698,7 +2702,7 @@ local preludeid
 -- hook is set on a hook function's frame, hooked on the frame it was called for. That frame's pc is
 -- its next op's, as hookrun runs before it: it's made 1 more, to be after the op like other frames' pcs.
 -- With max, stops once list has that many, so errors deep in a recursion don't walk the whole stack
-local function stackof(co, max)
+local stackof <const> = function(co, max)
 	local list, n, above, abovebase, inhook = {}, 0, nil, nil, false
 	while not max or #list < max do
 		local fn, pc, ty, base, dd, lo, extra, fs = _frame(co, n)
@@ -2732,11 +2736,11 @@ local function stackof(co, max)
 end
 -- The running coro's frames. list[off] is the function calling levels, list[off+1] its caller...
 -- Above it are _frame, stackof & levels. Only the top n frames, enough for error positions & names
-local function levels(n)
+local levels <const> = function(n)
 	return stackof(nil, 4 + (n or 2) + 32), 4
 end
 -- Frames of co & where level 0 is, for debug functions taking an optional thread
-local function threadlevels(co)
+local threadlevels <const> = function(co)
 	if co == nil or co == co_running() then
 		local list = stackof(nil)
 		-- _frame, stackof, threadlevels, then the debug function calling this
@@ -2750,7 +2754,7 @@ end
 -- A captured local's box is left as is, closures still share it
 -- Slots no local is named for, like a for loop's state, stay. A frame's pc is after its current op, or for a frame
 -- autogc stopped, the op it carries on at, so a local starting at pc counts as in scope too
-local gcslot = _luwa.slot
+local gcslot <const> = _luwa.slot
 function cleardead()
 	local list = stackof(nil)
 	for i = 1, #list do
@@ -2776,7 +2780,7 @@ function cleardead()
 end
 
 -- Line of the op before pc, -1 if unknown. A frame's pc is just after its current op
-local function currentline(info, pc)
+local currentline <const> = function(info, pc)
 	local li = info.lines
 	local n = li and #li >> 1 or 0
 	if n == 0 then
@@ -2798,7 +2802,7 @@ end
 -- "src:line: " for list[i], or '' for builtins. Prelude frames pass it on to their caller
 -- Position prefix for an error in list[i], like luaL_where. For a runtime error (rt), a stripped function
 -- gives ?:?: like luaG_addinfo
-local function where(list, i, rt)
+local where <const> = function(list, i, rt)
 	while list[i] do
 		local info = fn_info(list[i].fn)
 		if info then
@@ -2817,7 +2821,7 @@ end
 
 -- What list[i] was called as, from its caller's call site: name, namewhat.
 -- A tail call's caller is gone, so it has no name
-local function callname(list, i)
+local callname <const> = function(list, i)
 	local fr = list[i]
 	if fr and fr.hook then
 		return '?', 'hook'
@@ -2853,14 +2857,14 @@ function error(msg, level)
 end
 _error = error
 -- Raise msg as a runtime error of the function that called the caller, like luaG_runerror
-local function rtraise(msg)
+local rtraise <const> = function(msg)
 	local list, off = levels(2)
 	return rawerror(where(list, off + 2, true) .. msg)
 end
 
 -- To-be-closed variables. Each coroutine has a list of the values of its <close> variables in scope:
 -- l[2i-1] is a value, l[2i] the frame count when it was declared. The compiler emits calls to tbcpush & tbcclose
-local tbclist, fdepth = _luwa.tbclist, _luwa.fdepth
+local tbclist <const>, fdepth <const> = _luwa.tbclist, _luwa.fdepth
 -- local x <close> = v, after v is stored. nil & false are kept too, so the compiler's counts stay right
 function tbcpush(v, name)
 	if v ~= nil and v ~= false then
@@ -2878,14 +2882,14 @@ function tbcpush(v, name)
 	l[2*n] = fdepth()
 end
 -- Take the newest value off co's list
-local function tbcpop(l)
+local tbcpop <const> = function(l)
 	local n = l.n
 	local v = l[2*n-1]
 	l[2*n-1], l[2*n] = nil, nil
 	l.n = n - 1
 	return v
 end
-local function closemeta(v)
+local closemeta <const> = function(v)
 	local mt = debug_getmetatable(v)
 	return mt and _rawget(mt, '__close')
 end
@@ -2926,7 +2930,7 @@ function tbcunwind(msg, depth)
 	return msg
 end
 -- Close all of co's variables, for coroutine.wrap after an error & coroutine.close
-local function tbccloseall(co, msg)
+local tbccloseall <const> = function(co, msg)
 	local l = tbclist(co)
 	local ok = true
 	while l.n > 0 do
@@ -2941,7 +2945,7 @@ local function tbccloseall(co, msg)
 	return ok, msg
 end
 -- An error in a wrapped coroutine closes its variables, then goes on to the caller
-local function wrapret(c, ok, ...)
+local wrapret <const> = function(c, ok, ...)
 	if ok then
 		return ...
 	end
@@ -2949,12 +2953,12 @@ local function wrapret(c, ok, ...)
 	return rawerror(e)
 end
 function coroutine.wrap(f)
-	local c = co_create(f)
+	local c <const> = co_create(f)
 	return function(...)
 		return wrapret(c, co_resume(c, ...))
 	end
 end
-local corokill, coroexit, clua = _luwa.corokill, _luwa.coroexit, _luwa.clua
+local corokill <const>, coroexit <const>, clua <const> = _luwa.corokill, _luwa.coroexit, _luwa.clua
 -- Closes co's variables & leaves it dead. With no co it's the running one, which then ends:
 -- its resume returns true, or false & the error from a __close
 local closedepth = 0
@@ -2994,7 +2998,7 @@ end
 -- Called by the Error mop: kind of operation & its operands. Raises the error like C Lua words it.
 -- The op's operand names are in its function's info.names at the op's pc
 -- Type name for runtime errors: a table's or userdata's metatable can name it with a string __name, like C's luaT_objtypename
-local function objtypename(v)
+local objtypename <const> = function(v)
 	local ty = _type(v)
 	if ty == 'table' or ty == 'userdata' then
 		local mt = debug_getmetatable(v)
@@ -3005,7 +3009,7 @@ local function objtypename(v)
 	end
 	return ty
 end
-local function rterror(kind, a, b, c)
+local rterror <const> = function(kind, a, b, c)
 	if kind == 'for' then
 		-- ForPrep met a value that isn't a number, or a zero step: a, b, c are init, limit & step.
 		-- Like C Lua, strings are turned into numbers, & a string init or step makes it a float loop
@@ -3025,7 +3029,7 @@ local function rterror(kind, a, b, c)
 	local list, off = levels()
 	local fr = list[off+1]
 	local info = fr and fn_info(fr.fn)
-	local names = info and info.names[fr.pc]
+	local names <const> = info and info.names[fr.pc]
 	local function nm(k)
 		local d = names and names[k]
 		return d and ' (' .. d .. ')' or ''
@@ -3092,11 +3096,11 @@ local function idxerror(v, k, ...)
 	return rtraise(msg)
 end
 -- Events of metamethods an operator calls
-local mmevents = { 'add', 'sub', 'mul', 'mod', 'pow', 'div', 'idiv', 'band', 'bor', 'bxor', 'shl', 'shr',
+local mmevents <const> = { 'add', 'sub', 'mul', 'mod', 'pow', 'div', 'idiv', 'band', 'bor', 'bxor', 'shl', 'shr',
 	'unm', 'bnot', 'lt', 'le', 'concat', 'len', 'eq' }
 -- Called in place of a value that can't be called, with the value & the args
 -- Also called with a value whose __call chain is too long
-local function callerror(v, ...)
+local callerror <const> = function(v, ...)
 	local mt = debug_getmetatable(v)
 	if mt and _rawget(mt, '__call') ~= nil then
 		return rtraise("'__call' chain too long")
@@ -3127,7 +3131,7 @@ local function callerror(v, ...)
 end
 
 -- Name of a global function, like C Lua's tracebacks find: 'print', 'string.rep'
-local function globalname(fn)
+local globalname <const> = function(fn)
 	if fn == nil then
 		return nil
 	end
@@ -3167,7 +3171,7 @@ end
 -- n number (a number string turns into a float), t table, T table or string, m nil or table, v anything but no arg,
 -- b integer in 0..255. ? after a letter lets that arg be nil, * after the last one makes it every arg from there on.
 -- Args past the letters stay as they are
-local argspecs = {
+local argspecs <const> = {
 	[_rawget] = 't', [rawset] = 't', [rawlen] = 'T', [_next] = 't', [_select] = 'i',
 	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?', [string_char] = 'b*',
 	[debug_setmetatable] = 'vm', [math.log] = 'nn?', [math.atan] = 'nn?', [_type] = 'v',
@@ -3185,7 +3189,7 @@ for fn, spec in _next, argspecs do
 end
 -- table.unpack for what its wasm code leaves to argerror: a table with a metatable,
 -- where # & indexing use metamethods, or a range too long for the stack
-local function unpackmeta(t, i, j)
+local unpackmeta <const> = function(t, i, j)
 	i = i == nil and 1 or checkint(i, 2, 'unpack', 3)
 	j = j == nil and #t or checkint(j, 3, 'unpack', 3)
 	if i > j then
@@ -3256,7 +3260,7 @@ end
 _luwa.seterrfns(rterror, callerror, tbcunwind, argerror, idxerror)
 
 -- How a traceback names list[i], like 5.5: call site name, main chunk, global name, then where it's defined
-local function funcdesc(list, i, info)
+local funcdesc <const> = function(list, i, info)
 	local name, what = callname(list, i)
 	if name then
 		return what .. " '" .. name .. "'"
@@ -3342,8 +3346,8 @@ end
 
 -- A function from load is a wrapper around the chunk, with env as upvalue 1 & the chunk as 2.
 -- Gives the chunk, or nil when f isn't such a wrapper
-local upval = _luwa.upval
-local function chunkof(f)
+local upval <const> = _luwa.upval
+local chunkof <const> = function(f)
 	if fn_info(f) == nil then
 		local c = upval(f, 2)
 		local info = _type(c) == 'function' and fn_info(c)
@@ -3430,10 +3434,10 @@ function debug.getinfo(co, f, what)
 	return t
 end
 
-local slot = _luwa.slot
+local slot <const> = _luwa.slot
 -- Name & stack slot of frame fr's nth local in scope at its pc, or for n < 0 its -nth vararg.
 -- Past the locals in scope, temporaries like C Lua's
-local function frlocal(fr, n)
+local frlocal <const> = function(fr, n)
 	if n < 0 then
 		-- only vararg Lua functions have varargs, extra args to others are dropped
 		local info = fn_info(fr.fn)
@@ -3496,7 +3500,7 @@ local function frlocal(fr, n)
 	end
 end
 -- Frame of co at level, for getlocal & setlocal
-local function localframe(fname, co, level)
+local localframe <const> = function(fname, co, level)
 	local argn = co and 2 or 1
 	local lv = tointeger(level)
 	if not lv then
@@ -3549,7 +3553,7 @@ end
 
 -- Source name to show in messages, like C Lua's luaO_chunkid
 -- Lexing errors from _luwa.lexgen, by code
-local lexerrors = {
+local lexerrors <const> = {
 	'invalid escape sequence', 'hexadecimal digit expected', 'decimal escape too large',
 	"missing '{' in \\u{xxxx}", 'UTF-8 value too large', "missing '}' in \\u{xxxx}",
 	'unfinished string', 'unfinished long string', 'unfinished long comment',
@@ -3557,7 +3561,7 @@ local lexerrors = {
 }
 -- C Lua's message for a lexing error. The token's text is src[s+1, e], or <eof> when e is -1.
 -- The line counts line ends before the text's last char
-local function lexerror(chunk, src, code, s, e)
+local lexerror <const> = function(chunk, src, code, s, e)
 	local stop = e < 0 and #src or e - 1
 	local line, i = 1, 1
 	while i <= stop do
@@ -3582,7 +3586,7 @@ local function lexerror(chunk, src, code, s, e)
 	end
 	return chunk .. ':' .. line .. ': ' .. lexerrors[code] .. ' near ' .. near
 end
-local function chunkid(src)
+local chunkid <const> = function(src)
 	local c = string_byte(src)
 	if c == 61 then -- =name
 		return string_sub(src, 2, 60)
@@ -3601,7 +3605,7 @@ local function chunkid(src)
 end
 
 -- In a function with a named vararg table t, ... reads t[1..t.n]. The compiler emits calls to this
-local function vargunpack(t)
+local vargunpack <const> = function(t)
 	local n = _rawget(t, 'n')
 	if math_type(n) ~= 'integer' or n < 0 or n > 0x3fffffff then
 		_error("vararg table has no proper 'n'", 2)
@@ -3610,13 +3614,13 @@ local function vargunpack(t)
 end
 
 -- Token text for compile errors, by the lexer's token bytes (lex.lua)
-local toknames = { [0] = '<eof>', [64] = '<name>', [128] = '<string>', [192] = '<number>',
+local toknames <const> = { [0] = '<eof>', [64] = '<name>', [128] = '<string>', [192] = '<number>',
 	'and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for', 'function', 'goto', 'if', 'in', 'local',
 	'nil', 'not', 'or', 'repeat', 'return', 'then', 'true', 'until', 'while',
 	'+', '-', '*', '/', '%', '^', '#', '&', '~', '|', '<<', '>>', '//', '==', '~=', '<', '>', '<=', '>=', '=',
 	'(', ')', '{', '}', '[', ']', '::', ';', ':', ',', '.', '..', '...',
 }
-local function tokstr(t)
+local tokstr <const> = function(t)
 	local s = toknames[t]
 	if t == 0 or t >= 64 then
 		return s
@@ -3624,7 +3628,7 @@ local function tokstr(t)
 	return "'" .. s .. "'"
 end
 -- Messages of compile errors from _luwa.compile, by code (see lcode.lua). arg & arg2 are names, n a line
-local semerrors = {
+local semerrors <const> = {
 	[10] = function(a) return "attempt to assign to const variable '" .. a .. "'" end,
 	[11] = function(a) return "variable '" .. a .. "' not declared" end,
 	[12] = function(a) return "_ENV is global when accessing variable '" .. a .. "'" end,
@@ -3638,8 +3642,8 @@ local semerrors = {
 	[20] = function() return "cannot use '...' outside a vararg function" end,
 }
 -- by the limit kind, see lcode.lua
-local limitnames = { 'registers (limit is 255)', 'local variables (limit is 200)', 'upvalues (limit is 255)', 'returns (limit is 255)' }
-local function compileerror(chunk, src, code, line, s, e, tok, n, n2, arg, arg2)
+local limitnames <const> = { 'registers (limit is 255)', 'local variables (limit is 200)', 'upvalues (limit is 255)', 'returns (limit is 255)' }
+local compileerror <const> = function(chunk, src, code, line, s, e, tok, n, n2, arg, arg2)
 	if code == 4 then
 		return lexerror(chunk, src, n, s, e)
 	elseif code == 21 then
@@ -3667,8 +3671,8 @@ local function compileerror(chunk, src, code, line, s, e, tok, n, n2, arg, arg2)
 end
 
 -- A function from load: the main chunk fn with env as its _ENV
-local fn_set_frees, vec_new = _luwa.fn_set_frees, _luwa.vec_new
-local function wrapchunk(fn, env)
+local fn_set_frees <const>, vec_new <const> = _luwa.fn_set_frees, _luwa.vec_new
+local wrapchunk <const> = function(fn, env)
 	fn_set_frees(fn, vec_new(env))
 	-- env is used first, so it's this wrapper's upvalue 1 & debug.getupvalue sees it as _ENV
 	return function(...)
@@ -3681,15 +3685,15 @@ end
 -- the upvalue count, then the function as a value. A value is a tag byte & its data.
 -- A string, table or function gets a number when first written, a ref (tag 6) to that number repeats it.
 -- Counts, lengths & refs are varints: 7 bits a byte, low first, the top bit set on all but the last
-local string_pack = string.pack
-local fn_get, fn_new = _luwa.fn_get, _luwa.fn_new
-local fn_set_bc, fn_set_consts, fn_set_info = _luwa.fn_set_bc, _luwa.fn_set_consts, _luwa.fn_set_info
-local fn_set_localc, fn_set_paramc, fn_set_isdotdotdot = _luwa.fn_set_localc, _luwa.fn_set_paramc, _luwa.fn_set_isdotdotdot
-local dumphead = string_pack('c4BBc6BiBI4BjBn', '\27Lua', 0x55, 0, '\x19\x93\r\n\x1a\n',
+local string_pack <const> = string.pack
+local fn_get <const>, fn_new <const> = _luwa.fn_get, _luwa.fn_new
+local fn_set_bc <const>, fn_set_consts <const>, fn_set_info <const> = _luwa.fn_set_bc, _luwa.fn_set_consts, _luwa.fn_set_info
+local fn_set_localc <const>, fn_set_paramc <const>, fn_set_isdotdotdot <const> = _luwa.fn_set_localc, _luwa.fn_set_paramc, _luwa.fn_set_isdotdotdot
+local dumphead <const> = string_pack('c4BBc6BiBI4BjBn', '\27Lua', 0x55, 0, '\x19\x93\r\n\x1a\n',
 	4, -0x5678, 4, 0x12345678, 8, -0x5678, 8, -370.5)
 -- Prelude functions the compiler puts in consts, written as tags 10, 11 & 12
-local dumphelpers = { tbcpush, tbcclose, vargunpack }
-local function varint(n)
+local dumphelpers <const> = { tbcpush, tbcclose, vargunpack }
+local varint <const> = function(n)
 	local b = {}
 	while n >= 128 do
 		b[#b+1] = (n & 127) | 128
@@ -3797,27 +3801,27 @@ function string.dump(f, strip)
 end
 
 -- Raised when a binary chunk ends early
-local truncated = {}
+local truncated <const> = {}
 -- The function in binary chunk s, whether it's a main chunk & its upvalue count
-local function undump(s)
-	local pos, refs = #dumphead + 1, {}
-	local function need(n)
+local undump <const> = function(s)
+	local pos, refs <const> = #dumphead + 1, {}
+	local need <const> = function(n)
 		if pos + n - 1 > #s then
 			_error(truncated)
 		end
 	end
-	local function u8()
+	local u8 <const> = function()
 		need(1)
 		pos = pos + 1
 		return string_byte(s, pos - 1)
 	end
-	local function unpack(fmt, n)
+	local unpack <const> = function(fmt, n)
 		need(n)
 		local v
 		v, pos = string_unpack(fmt, s, pos)
 		return v
 	end
-	local function uvar()
+	local uvar <const> = function()
 		local n, sh = 0, 0
 		while true do
 			local b = u8()
@@ -3899,7 +3903,7 @@ local function undump(s)
 	return fn, main, nfree
 end
 -- load of binary chunk s. Its first upvalue is env, or _ENV when load got no env
-local function loadbinary(s, name, env, hasenv)
+local loadbinary <const> = function(s, name, env, hasenv)
 	local short = chunkid(name)
 	if string_sub(s, 1, #dumphead) ~= dumphead then
 		if #s < #dumphead and string_sub(dumphead, 1, #s) == s then
@@ -3924,7 +3928,7 @@ local function loadbinary(s, name, env, hasenv)
 	return fn
 end
 
-local function _load(src, name, mode, env, hasenv)
+local _load <const> = function(src, name, mode, env, hasenv)
 	if name == nil then
 		name = _type(src) == 'string' and src or '=(load)'
 	elseif _type(name) == 'number' then
@@ -3968,7 +3972,7 @@ end
 function load(src, name, mode, ...)
 	return _load(src, name, mode, (...), _select('#', ...) > 0)
 end
-local function _loadfile(fname, mode, env)
+local _loadfile <const> = function(fname, mode, env)
 	local file, err
 	if fname == nil then
 		file = io_in
@@ -4002,11 +4006,11 @@ end
 
 package.path = os.getenv('LUA_PATH') or './?.lua;./?/init.lua'
 package.cpath = ''
-local loaded = package.loaded
-local preload = {}
+local loaded <const> = package.loaded
+local preload <const> = {}
 package.preload = preload
 -- First file name from path's templates that can be opened, with sep in name as rep
-local function searchpath(name, path, sep, rep)
+local searchpath <const> = function(name, path, sep, rep)
 	if sep ~= '' then
 		name = string_gsub(name, string_gsub(sep, '%p', '%%%0'), (string_gsub(rep, '%%', '%%%%')))
 	end
@@ -4033,7 +4037,7 @@ function package.searchpath(name, path, sep, rep)
 	return searchpath(name, path, sep, rep)
 end
 package_searchpath = package.searchpath
-local function findfile(name, pname)
+local findfile <const> = function(name, pname)
 	local path = pkg[pname]
 	local ty = _type(path)
 	if ty ~= 'string' and ty ~= 'number' then
@@ -4041,7 +4045,7 @@ local function findfile(name, pname)
 	end
 	return searchpath(name, path .. '', '.', '/')
 end
-local function searcher_C(name)
+local searcher_C <const> = function(name)
 	local fname, err = findfile(name, 'cpath')
 	if not fname then
 		return err
@@ -4113,8 +4117,8 @@ end
 require = _require
 
 -- A light userdata for an upvalue, the same one for the same variable. Made from upvalid's integer ids
-local upvalid = _luwa.upvalid
-local lightuds = debug_setmetatable({}, { __mode = 'v' })
+local upvalid <const> = _luwa.upvalid
+local lightuds <const> = debug_setmetatable({}, { __mode = 'v' })
 function debug.upvalueid(f, n)
 	if _type(f) ~= 'function' then
 		_error("bad argument #1 to 'upvalueid' (function expected, got " .. _type(f) .. ")")
@@ -4161,7 +4165,7 @@ function debug.setuservalue(...)
 end
 
 -- Name of f's nth upvalue & whether it has one. Builtins & prelude functions name them ''
-local function upname(fname, f, n)
+local upname <const> = function(fname, f, n)
 	if _type(f) ~= 'function' then
 		_error("bad argument #1 to '" .. fname .. "' (function expected, got " .. (f == nil and 'no value' or _type(f)) .. ")")
 	end
@@ -4208,7 +4212,7 @@ function debug.upvaluejoin(f1, n1, f2, n2)
 	upval(f1, i, 2, f2, j)
 end
 
-local registry = {}
+local registry <const> = {}
 function debug.getregistry()
 	return registry
 end
@@ -4217,17 +4221,21 @@ end
 -- A coro with a mask runs in vm's hookeval, which calls hookrun(events) before an op with events due (vm's hookstep):
 -- bits 1 call, 2 return, 4 line, 8 count, & 16 with return when the op returns the varargs
 do
-	local hookset = _luwa.hook
-	local HCALL, HRET, HLINE, HCOUNT, HVRET = 1, 2, 4, 8, 16
-	local hooks = debug_setmetatable({}, { __mode = 'k' })
+	local hookset <const> = _luwa.hook
+	local HCALL <const> = 1
+	local HRET <const> = 2
+	local HLINE <const> = 4
+	local HCOUNT <const> = 8
+	local HVRET <const> = 16
+	local hooks <const> = debug_setmetatable({}, { __mode = 'k' })
 	registry._HOOKKEY = hooks
 	-- where each coro's last line check was: { frame count, pc, function }
-	local hookpos = debug_setmetatable({}, { __mode = 'k' })
+	local hookpos <const> = debug_setmetatable({}, { __mode = 'k' })
 	-- Helpers that compiled code & runtime errors call, & load's wrapper: calls C Lua doesn't make, so no events
-	local hidden = { [tbcpush] = true, [tbcclose] = true, [tbcunwind] = true, [rterror] = true,
+	local hidden <const> = { [tbcpush] = true, [tbcclose] = true, [tbcunwind] = true, [rterror] = true,
 		[callerror] = true, [argerror] = true, [idxerror] = true, [vargunpack] = true }
 	-- Line of the op at pc, -1 if unknown
-	local function opline(info, pc)
+	local opline <const> = function(info, pc)
 		return currentline(info, pc + 1)
 	end
 	function hookrun(ev)
