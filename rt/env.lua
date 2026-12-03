@@ -139,6 +139,8 @@ local initPrelude = func(R.tbl, function(f)
 		GS.rawlen, GF.rawlen,
 		GS.select, GF.select,
 		GS.type, GF.type,
+		GS.assert, GF.assert,
+		GS.setmetatable, GF.setmetatable,
 		GS._VERSION, GS[rt.Version])
 	addfun(addkv2luwa,
 		GS.lexgen, GF._lex,
@@ -201,6 +203,7 @@ local initPrelude = func(R.tbl, function(f)
 		GS.abs, GF.math_abs,
 		GS.ceil, GF.math_ceil,
 		GS.floor, GF.math_floor,
+		GS.sqrt, GF.math_sqrt,
 		GS.sin, GF.math_sin,
 		GS.cos, GF.math_cos,
 		GS.tan, GF.math_tan,

@@ -544,6 +544,8 @@ defEmit('IntObjFromInt64', {'i64'}, function(f, mop, ctx, x)
 end)
 callmop('FltObjFromFlt', alloc.newf64)
 numop('Abs', 'abs')
+numop('Sqrt', 'sqrt')
+callmop('SetMeta', require('gc').setmeta)
 numop('Floor', 'floor')
 numop('Ceil', 'ceil')
 defEmit('FltFitsInt', {'f64'}, function(f, mop, ctx, x)
@@ -1238,6 +1240,20 @@ defEmit('Str', function(f, mop)
 	f:loadg(assert(GS[mop[1]], 'Str: string missing from rt statics'))
 end)
 callmop('ObjMetalessEq', _obj.eq)
+defEmit('IsNull', function(f) f:refisnull() end)
+defEmit('ForStep', function(f, mop, ctx)
+	if ctx.hooked then
+		-- the call is made, for its call hook
+		f:drop()
+		f:drop()
+		f:drop()
+		f:i32(0)
+	else
+		f:call(frame.forstep)
+	end
+end)
+defEmit('ForKey', function(f) f:loadg(frame.forkey) end)
+defEmit('ForVal', function(f) f:loadg(frame.forval) end)
 callmop('BadKey', _obj.badkey)
 defEmit('CmpIF', function(f, mop) f:call(_obj.cmpifs[mop[3]]) end)
 -- metaget & binmeta also take the name's bit in tbl.noflags, known here when the name is a Str
@@ -1630,6 +1646,7 @@ defMop('Syscall', function(mop, ctx)
 			coro_create = stdcoro.coro_create,
 			coro_resume = { sw = stdcoro.coro_resume },
 			coro_yield = { sw = stdcoro.coro_yield },
+			assert = { err = std.assert },
 			debug_getmetatable = stddebug.debug_getmetatable,
 			debug_setmetatable = { err = stddebug.debug_setmetatable },
 			math_sin = { err = stdmath.math_sin },

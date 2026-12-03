@@ -1099,6 +1099,7 @@ return {
 	tblset = tblset,
 	tbllen = tbllen,
 	tblnext = tblnext,
+	tblappend = tblappend,
 	eqi64 = eqi64,
 	MCN = MCN,
 	PROTO = PROTO,

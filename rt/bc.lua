@@ -82,14 +82,22 @@ return {
 	ToStr = 79,
 	VargCount = 80,
 	Append = 81,
+	-- x == nil, & it with the Jif or JifNot after it
+	IsNil = 82,
+	JifNil = 83,
+	JifNotNil = 84,
+	-- A step of a generic for without a call, see microbc
+	ForIn = 85,
 	-- Builtins written in microcode (microbc's builtins), each the first op of its builtin's bytecode.
 	-- They come last, std's fn_info takes every op from BType on as a builtin
-	BType = 82,
-	BMathType = 83,
-	BRawequal = 84,
-	BRawlen = 85,
-	BRawget = 86,
-	BMathAbs = 87,
-	BMathFloor = 88,
-	BMathCeil = 89,
+	BType = 86,
+	BMathType = 87,
+	BRawequal = 88,
+	BRawlen = 89,
+	BRawget = 90,
+	BMathAbs = 91,
+	BMathFloor = 92,
+	BMathCeil = 93,
+	BMathSqrt = 94,
+	BSetmetatable = 95,
 }

@@ -70,6 +70,38 @@ const cases = [
 	["local function f() return 1, 2 end return select('#', true and f())", 1],
 	["local n = 0 while true do n = n + 1 if n > 5 then break end end repeat n = n + 1 until true if nil then n = 0 end return n", 7],
 	["local t = { n = 1 } function t:add(n) self.n = self.n + n return self end return t:add(t:add(1).n):add(1).n", 5],
+	// generic for: steps without a call, & its 4th value closed on each way out
+	["local s = 0 for n = 1, 600 do s = 0 for k, v in pairs{ 1, 2, x = 3 } do s = s + v end for i, v in ipairs{ 4, 5, nil, 7 } do s = s + i * v end end return s", 20],
+	["local t = setmetatable({ 1 }, { __index = function(_, k) if k < 4 then return k end end }) local s = 0 for n = 1, 600 do s = 0 for _, v in ipairs(t) do s = s + v end end return s", 6],
+	["return (pcall(function() for k in next, {}, 'x' do end end))", false],
+	["local fs = {} for i, v in ipairs{ 1, 2 } do fs[i] = function() v = v + i return v end end fs[1]() return fs[1]() * 10 + fs[2]()", 34],
+	[`local log = ''
+	local function cl(n) return setmetatable({}, { __close = function(_, e) log = log .. n .. (e and '!' or '') end }) end
+	local function it(c) return function(_, i) if i < 2 then return i + 1 end end, nil, 0, c end
+	local function f(m)
+		for i in it(cl'a') do
+			for j in it() do
+				local b <close> = j == 1 and cl'b' or nil
+				for k in pairs{ 1 } do
+					if m == 1 then return i elseif m == 2 then goto out elseif m == 3 then error() end
+				end
+			end
+		end
+		::out::
+	end
+	for m = 0, 3 do pcall(f, m) log = log .. ' ' end
+	return log`, "bba ba ba b!a! "],
+	// nil compares
+	["local function f(a) return (a == nil and 1 or 2) + (a ~= nil and 10 or 20) + (not (a == nil) and 100 or 200) end return f(nil) * 1000 + f(false)", 221112],
+	["local x, y = 5, 1.5 if x == nil or y == nil then return 1 end return x ~= nil", true],
+	["local x = 0/0 return x == x", false],
+	// appends
+	["local t = {} for i = 1, 10 do t[#t + 1] = i end t[12] = 12 t[11] = 11 t[13] = nil return #t", 12],
+	["local t = setmetatable({}, { __newindex = function(t, k, v) rawset(t, k, v * 2) end }) for i = 1, 3 do t[i] = i end return t[3]", 6],
+	["return select('#', assert(1, nil, 3))", 3],
+	["return (pcall(assert))", false],
+	["local t = setmetatable({}, { __metatable = 1 }) return select(2, pcall(setmetatable, t, {}))", "cannot change a protected metatable"],
+	["return math.sqrt(9) + math.sqrt(2.25)", 4.5],
 	// compares & logic
 	["return 1 < 2", true],
 	["return 2 <= 1", false],

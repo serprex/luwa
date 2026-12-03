@@ -342,6 +342,10 @@ local CmpIF = mkMop('CmpIF', {
 	arg = {'i64', 'f64', 'atom'},
 	out = 'i32',
 })
+local IsNull = mkMop('IsNull', {
+	arg = {'obj'},
+	out = 'i32',
+})
 local ObjMetalessEq = mkMop('ObjMetalessEq', {
 	arg = {'obj', 'obj'},
 	out = 'i32',
@@ -557,8 +561,29 @@ mkMop('NewTbl', {
 	arg = {'i32'},
 	out = 'tbl',
 })
+-- ForStep(f, s, c): 1 when it ran a generic for's step, ForKey & ForVal are its values then, see frame.forstep
+mkMop('ForStep', {
+	stmt = true,
+	arg = {'obj', 'obj', 'obj'},
+	out = 'i32',
+})
+mkMop('ForKey', {
+	stmt = true,
+	out = 'obj',
+})
+mkMop('ForVal', {
+	stmt = true,
+	out = 'obj',
+})
 -- For the builtins below
 local Abs = mkMop('Abs', GenericUnOp)
+local Sqrt = mkMop('Sqrt', GenericUnOp)
+-- setmetatable(t, mt), gives 0 without setting it when mt isn't a table or nil, or t's metatable is protected
+mkMop('SetMeta', {
+	stmt = true,
+	arg = {'tbl', 'obj'},
+	out = 'i32',
+})
 local Floor = mkMop('Floor', GenericUnOp)
 local Ceil = mkMop('Ceil', GenericUnOp)
 -- Is a float in the range of an int (false for NaN)
@@ -1073,6 +1098,14 @@ for _, v in ipairs{ {bc.CmpEq, PushBool}, {bc.JifEq, JumpIf}, {bc.JifNotEq, Jump
 	end
 end
 
+op(bc.IsNil, function(b) b:Push(Select(IsNull(b:Pop()), True(), False())) end)
+op(bc.JifNil, function(b)
+	b:If(IsNull(b:Pop()), function(b) b:SetPc(Arg(0)) end)
+end)
+op(bc.JifNotNil, function(b)
+	b:IfNot(IsNull(b:Pop()), function(b) b:SetPc(Arg(0)) end)
+end)
+
 -- int x cmp float y, & float x cmp int y as y flipped cmp x. As floats, big ints would round
 local function mixcmp(ord, x, y, xint)
 	local flip = { lt = 'gt', le = 'ge', gt = 'lt', ge = 'le' }
@@ -1375,6 +1408,20 @@ top(bc.ForLoop, { l = F }, function(b)
 	end)
 end)
 
+-- Arg 0 is the first of a generic for's 4 locals: the iterator, its state, the control value & the 2nd value.
+-- When the iterator is next or ipairs' & the state is a table, it sets the last 2 & goes to the pc in arg 1.
+-- Else the Call after it does the step
+op(bc.ForIn, function(b)
+	local f = b:LoadLocal(Arg(0))
+	local s = b:LoadLocal(Add(Arg(0), Int(1)))
+	local c = b:LoadLocal(Add(Arg(0), Int(2)))
+	b:If(b:ForStep(f, s, c), function(b)
+		b:StoreLocal(Add(Arg(0), Int(2)), b:ForKey())
+		b:StoreLocal(Add(Arg(0), Int(3)), b:ForVal())
+		b:SetPc(Arg(1))
+	end)
+end)
+
 op(bc.Idx, function(b)
 	local k = b:Pop()
 	local t = b:Pop()
@@ -1516,6 +1563,42 @@ local function round(fn)
 end
 builtin('math_floor', { op = bc.BMathFloor, params = 1, inline = { 1 }, body = round(Floor) })
 builtin('math_ceil', { op = bc.BMathCeil, params = 1, inline = { 1 }, body = round(Ceil) })
+builtin('math_sqrt', {
+	op = bc.BMathSqrt,
+	params = 1,
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.float, function(b, x) A.ret(b, { b:FltObjFromFlt(Sqrt(LoadFlt(x))) }) end},
+			{types.int, function(b, i) A.ret(b, { b:FltObjFromFlt(Sqrt(Int64Flt(LoadInt(i)))) }) end},
+		}, A.bail)
+	end,
+})
+builtin('setmetatable', {
+	op = bc.BSetmetatable,
+	params = 2,
+	inline = { 2 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.tbl, function(b, t)
+				b:If(b:SetMeta(t, A.arg(1)), function(b) A.ret(b, { t }) end, A.bail)
+			end},
+		}, A.bail)
+	end,
+})
+-- assert(v, ...) of a true v
+builtin('assert', {
+	inline = { 1, 2, 3 },
+	body = function(b, A)
+		b:If(Truthy(A.arg(0)), function(b)
+			local res = {}
+			for r = 1, A.retc do
+				res[r] = A.arg(r - 1)
+			end
+			A.ret(b, res)
+		end, A.bail)
+	end,
+})
 -- string.byte(s) & string.byte(s, i): one byte, i in 1..#s
 builtin('string_byte', {
 	inline = { 1, 2 },

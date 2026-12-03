@@ -363,7 +363,7 @@ end)
 local metabits = {}
 for i, name in ipairs{ '__index', '__newindex', '__call', '__eq', '__lt', '__le', '__len', '__unm', '__concat',
 	'__add', '__sub', '__mul', '__div', '__idiv', '__mod', '__pow',
-	'__bnot', '__band', '__bor', '__bxor', '__shl', '__shr' } do
+	'__bnot', '__band', '__bor', '__bxor', '__shl', '__shr', '__gc' } do
 	metabits[name] = 1 << (i - 1)
 end
 
@@ -1009,6 +1009,59 @@ local idxget = func(V, V, V, function(f, a, b)
 	f:call(idxwalk)
 end)
 
+-- What idxset & idxseti do when they miss: t[#t + 1] = c in a table without a metatable is an append, else newidxwalk
+local function mkidxadd(kty) return func(V, kty, V, V, function(f, a, b, c)
+	local t = f:locals(R.tbl)
+	f:block(function(slow)
+		f:load(a)
+		f:reftest(M.ref(tbl))
+		f:eqz()
+		f:brif(slow)
+		if kty == V then
+			f:load(b)
+			f:reftest(M.ref(M.heap.i31))
+			f:eqz()
+			f:brif(slow)
+			f:load(b)
+			f:refcast(M.ref(M.heap.i31))
+			f:i31gets()
+			f:i64extends()
+		else
+			f:load(b)
+		end
+		f:i64(1)
+		f:sub()
+		f:load(a)
+		f:refcast(R.tbl)
+		f:tee(t)
+		f:structget(tbl, 'asize')
+		f:i64extendu()
+		f:ne()
+		f:brif(slow)
+		f:load(t)
+		f:structget(tbl, 'meta')
+		f:refisnull()
+		f:eqz()
+		f:brif(slow)
+		f:load(c)
+		f:refisnull()
+		f:brif(slow)
+		f:load(t)
+		f:load(c)
+		f:call(_table.tblappend)
+		f:refnull(M.heap.eq)
+		f:ret()
+	end)
+	f:load(a)
+	f:load(b)
+	if kty == i64 then
+		f:call(newi64)
+	end
+	f:load(c)
+	f:call(newidxwalk)
+end) end
+local idxadd, idxaddi = mkidxadd(V), mkidxadd(i64)
+
 -- newidxwalk, with fast paths for a table & a key already there with a non nil value,
 -- a small int in its array part or hash, or a string in its hash. Or an array slot in a table with no metatable
 local idxset = func(V, V, V, V, function(f, a, b, c)
@@ -1080,6 +1133,12 @@ local idxset = func(V, V, V, V, function(f, a, b, c)
 				f:refnull(M.heap.eq)
 				f:ret()
 			end)
+			-- an append, the hash never has this key
+			f:load(s)
+			f:load(t)
+			f:structget(tbl, 'asize')
+			f:eq()
+			f:brif(slow)
 			f:load(t)
 			f:load(b)
 			f:refcast(M.ref(M.heap.i31))
@@ -1105,7 +1164,97 @@ local idxset = func(V, V, V, V, function(f, a, b, c)
 	f:load(a)
 	f:load(b)
 	f:load(c)
-	f:call(newidxwalk)
+	f:call(idxadd)
+end)
+
+-- What a generic for's step with forstep gave, & ipairs' iterator (set by seterrfns)
+local forkey, forval, inextfn = M.global(V, true), M.global(V, true), M.global(V, true)
+-- A step of a generic for, when fn is next or ipairs' iterator & s is a table: puts the key & value in forkey & forval,
+-- nil at the end, & gives 1. Gives 0 when the function has to be called
+local forstep = func(V, V, V, i32, function(f, fn, s, c)
+	local t = f:locals(R.tbl)
+	local k, v = f:locals(V, 2)
+	local i = f:locals(i32)
+	f:block(function(call)
+		f:load(s)
+		f:reftest(M.ref(tbl))
+		f:eqz()
+		f:brif(call)
+		f:load(s)
+		f:refcast(R.tbl)
+		f:store(t)
+		f:load(fn)
+		f:loadg(inextfn)
+		f:refeq()
+		f:iff(function()
+			f:load(c)
+			f:reftest(M.ref(M.heap.i31))
+			f:eqz()
+			f:brif(call)
+			f:load(c)
+			f:refcast(M.ref(M.heap.i31))
+			f:i31gets()
+			f:tee(i)
+			f:load(t)
+			f:structget(tbl, 'asize')
+			f:ltu()
+			f:iff(function()
+				f:load(t)
+				f:structget(tbl, 'arr')
+				f:load(i)
+				f:arrayget(vals)
+				f:store(v)
+			end, function()
+				-- the hash never has key asize+1, keys past it can be there
+				f:load(i)
+				f:load(t)
+				f:structget(tbl, 'asize')
+				f:ne()
+				f:brif(call)
+			end)
+			f:load(v)
+			f:refisnull()
+			f:iff(function()
+				-- there may be an __index
+				f:load(t)
+				f:structget(tbl, 'meta')
+				f:refisnull()
+				f:eqz()
+				f:brif(call)
+			end, function()
+				f:load(i)
+				f:i32(1)
+				f:add()
+				f:refi31()
+				f:store(k)
+			end)
+		end, function()
+			f:load(fn)
+			f:loadg(GF.next)
+			f:refeq()
+			f:eqz()
+			f:brif(call)
+			f:load(t)
+			f:load(c)
+			f:call(_table.tblnext)
+			f:store(v)
+			f:tee(k)
+			f:refisnull()
+			f:load(v)
+			f:refisnull()
+			f:eqz()
+			f:band()
+			-- a key that isn't in the table, next raises the error
+			f:brif(call)
+		end)
+		f:load(k)
+		f:storeg(forkey)
+		f:load(v)
+		f:storeg(forval)
+		f:i32(1)
+		f:ret()
+	end)
+	f:i32(0)
 end)
 
 -- Puts the array slot for int key k of a in s & gives 1 when a is a table & k is in its array part
@@ -1218,9 +1367,8 @@ local idxseti = func(V, i64, V, V, function(f, a, k, c)
 	end)
 	f:load(a)
 	f:load(k)
-	f:call(newi64)
 	f:load(c)
-	f:call(newidxwalk)
+	f:call(idxaddi)
 end)
 
 -- Push a frame. dotdotdot, locals, frame & extra are filled in by setupframe
@@ -3076,6 +3224,10 @@ return {
 	idxget = idxget,
 	idxset = idxset,
 	idxgeti = idxgeti,
+	forstep = forstep,
+	forkey = forkey,
+	forval = forval,
+	inextfn = inextfn,
 	idxseti = idxseti,
 	pushframe = pushframe,
 	framefor = framefor,

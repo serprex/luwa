@@ -21,6 +21,7 @@ package.loaded = {
 
 -- capture globals so that behavior doesn't change if rebound
 local _rawget <const>, _rawset <const>, _type <const> = rawget, rawset, type
+local _setmetatable <const> = setmetatable
 local _error, _next <const>, _select <const>, _pcall <const> = error, next, select, pcall
 local debug_getmetatable <const>, debug_setmetatable <const> = debug.getmetatable, debug.setmetatable
 local math_type <const> = math.type
@@ -101,20 +102,7 @@ end
 local strmt = { __index = string }
 debug_setmetatable('', strmt)
 
-local _assert <const> = function(...)
-	if ... then
-		return ...
-	end
-	local n = _select('#', ...)
-	if n == 0 then
-		_error("bad argument #1 to 'assert' (value expected)")
-	elseif n == 1 then
-		return _error('assertion failed!', 2)
-	else
-		return _error(_select(2, ...), 2)
-	end
-end
-assert = _assert
+local _assert <const> = assert
 
 -- table.unpack is native
 table_unpack = table.unpack
@@ -517,20 +505,6 @@ local _getmetatable <const> = function(object)
 end
 getmetatable = _getmetatable
 
-function setmetatable(table, metatable)
-	if _type(table) ~= 'table' then
-		_error("bad argument #1 to 'setmetatable' (table expected, got " .. _type(table) .. ")")
-	end
-	if metatable ~= nil and _type(metatable) ~= 'table' then
-		_error("bad argument #2 to 'setmetatable' (nil or table expected, got " .. _type(metatable) .. ")")
-	end
-	local mt = debug_getmetatable(table)
-	if mt and _rawget(mt, '__metatable') then
-		_error('cannot change a protected metatable')
-	end
-	return debug_setmetatable(table, metatable)
-end
-
 -- Object id as 8 hex digits, what tostring shows in place of an address
 local hexdigits <const> = '0123456789abcdef'
 local hexid <const> = function(v)
@@ -899,9 +873,6 @@ function math.randomseed(...)
 	-- luaL_optinteger, nil means 0
 	n2 = n2 == nil and 0 or checkint(n2, 2, 'randomseed', argc)
 	return setseed(n1, n2)
-end
-function math.sqrt(x)
-	return x ^ .5
 end
 function math.ult(m, n)
 	m = tointeger(m)
@@ -2866,23 +2837,25 @@ local rtraise <const> = function(msg)
 end
 
 -- To-be-closed variables. Each coroutine has a list of the values of its <close> variables in scope:
--- l[2i-1] is a value, l[2i] the frame count when it was declared. The compiler emits calls to tbcpush & tbcclose
+-- l[2i-1] is a value, l[2i] the frame count when it was declared << 16 | how many the function had in scope before it.
+-- The compiler emits calls to tbcpush & tbcclose
 local tbclist <const>, fdepth <const> = _luwa.tbclist, _luwa.fdepth
--- local x <close> = v, after v is stored. nil & false are kept too, so the compiler's counts stay right
-function tbcpush(v, name)
-	if v ~= nil and v ~= false then
-		local mt = debug_getmetatable(v)
-		if not (mt and _rawget(mt, '__close')) then
-			-- tbcpush is hidden, so level 1 is the function declaring the variable
-			_error("variable '" .. name .. "' got a non-closable value", 1)
-		end
+-- local x <close> = v, after v is stored. open is how many the function has in scope before it.
+-- nil & false have nothing to close
+function tbcpush(v, name, open)
+	if not v then
+		return
+	end
+	local mt = debug_getmetatable(v)
+	if not (mt and _rawget(mt, '__close')) then
+		-- tbcpush is hidden, so level 1 is the function declaring the variable
+		_error("variable '" .. name .. "' got a non-closable value", 1)
 	end
 	local l = tbclist()
 	local n = l.n + 1
 	l.n = n
-	-- false for nil, so both are appends to the array part
-	l[2*n-1] = v or false
-	l[2*n] = fdepth()
+	l[2*n-1] = v
+	l[2*n] = fdepth() << 16 | open
 end
 -- Take the newest value off co's list
 local tbcpop <const> = function(l)
@@ -2896,22 +2869,18 @@ local closemeta <const> = function(v)
 	local mt = debug_getmetatable(v)
 	return mt and _rawget(mt, '__close')
 end
--- Leaving the scope of the k newest variables: call their __close(v), newest first.
+-- Leaving the scope of the function's variables past the first open: call their __close(v), newest first.
 -- An error goes on like any error, tbcunwind then closes the rest
-function tbcclose(k)
+function tbcclose(open)
 	local l = tbclist()
-	for _ = 1, k do
-		local n = l.n
-		local v = l[2*n-1]
-		l[2*n-1], l[2*n] = nil, nil
-		l.n = n - 1
-		if v then
-			local c = closemeta(v)
-			if c == nil then
-				_error("metamethod 'close' is nil", 1)
-			end
-			c(v)
+	local lim = fdepth() << 16 | open
+	while l.n > 0 and l[2*l.n] >= lim do
+		local v = tbcpop(l)
+		local c = closemeta(v)
+		if c == nil then
+			_error("metamethod 'close' is nil", 1)
 		end
+		c(v)
 	end
 end
 -- pcall caught msg, called from the wasm throw once frames above pcall are gone (depth is how many are left).
@@ -2921,13 +2890,11 @@ function tbcunwind(msg, depth)
 	local l = tbclist()
 	-- a variable's count was taken in fdepth, called by tbcpush, called by the function declaring it.
 	-- Those functions above pcall's frame are gone
-	while l.n > 0 and l[2*l.n] > depth + 2 do
+	while l.n > 0 and l[2*l.n] >> 16 > depth + 2 do
 		local v = tbcpop(l)
-		if v ~= nil and v ~= false then
-			local ok, e = _pcall(closemeta(v), v, msg)
-			if not ok then
-				msg = e
-			end
+		local ok, e = _pcall(closemeta(v), v, msg)
+		if not ok then
+			msg = e
 		end
 	end
 	return msg
@@ -2938,11 +2905,9 @@ local tbccloseall <const> = function(co, msg)
 	local ok = true
 	while l.n > 0 do
 		local v = tbcpop(l)
-		if v ~= nil and v ~= false then
-			local ok2, e = _pcall(closemeta(v), v, msg)
-			if not ok2 then
-				ok, msg = false, e
-			end
+		local ok2, e = _pcall(closemeta(v), v, msg)
+		if not ok2 then
+			ok, msg = false, e
 		end
 	end
 	return ok, msg
@@ -3177,9 +3142,9 @@ end
 local argspecs <const> = {
 	[_rawget] = 't', [rawset] = 't', [rawlen] = 'T', [_next] = 't', [_select] = 'i',
 	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?', [string_char] = 'b*',
-	[debug_setmetatable] = 'vm', [math.log] = 'nn?', [math.atan] = 'nn?', [_type] = 'v',
+	[_setmetatable] = 'tm', [_assert] = 'v', [debug_setmetatable] = 'vm', [math.log] = 'nn?', [math.atan] = 'nn?', [_type] = 'v',
 }
-for _, k in _next, { 'abs', 'ceil', 'floor', 'sin', 'cos', 'tan', 'asin', 'acos', 'exp' } do
+for _, k in _next, { 'abs', 'ceil', 'floor', 'sqrt', 'sin', 'cos', 'tan', 'asin', 'acos', 'exp' } do
 	argspecs[math[k]] = 'n'
 end
 for fn, spec in _next, argspecs do
@@ -3253,6 +3218,15 @@ local function argerror(...)
 		if fn == _next then
 			return _error("invalid key to 'next'", 3)
 		end
+		if fn == _assert then
+			if n == 1 then
+				return _error('assertion failed!', 3)
+			end
+			return _error(args[2], 3)
+		end
+		if fn == _setmetatable then
+			return _error('cannot change a protected metatable', 3)
+		end
 		if fn == _rawset then
 			return _error('table index is ' .. (args[2] == nil and 'nil' or 'NaN'), 3)
 		end
@@ -3260,7 +3234,7 @@ local function argerror(...)
 	end
 	return fn(table_unpack(args, 1, n))
 end
-_luwa.seterrfns(rterror, callerror, tbcunwind, argerror, idxerror)
+_luwa.seterrfns(rterror, callerror, tbcunwind, argerror, idxerror, inext)
 
 -- How a traceback names list[i], like 5.5: call site name, main chunk, global name, then where it's defined
 local funcdesc <const> = function(list, i, info)
