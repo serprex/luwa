@@ -77,11 +77,21 @@ for i = 1, JITNARG do
 	jitparams[#jitparams+1] = V
 end
 local jitfty = M.functype(jitparams, { i32 })
--- Shared by a proto & its closures: how often it ran, & its JIT'd code once there is some
+-- Shared by a proto & its closures: how often it ran, & its JIT'd code once there is some.
+-- id is different for each cell, inlined calls check it (frame.inlfn).
+-- calls is what eval saw each call op call, by the pc after the opcode: null for nothing yet, a function,
+-- or an i31 for different ones, a call chain or a call not to inline. It's made when the function is half way to hot.
+-- fails counts how often its JIT'd code had to leave inlined code or found a type it didn't guess (frame.jitfail).
+-- drops is how many times that made it drop its code, at JITDROPS it's compiled without inlining
 local jitcell = M.struct({
 	{ i32, mut = true, name = 'hot' },
 	{ M.refnull(jitfty), mut = true, name = 'code' },
+	{ i32, name = 'id' },
+	{ M.refnull(vals), mut = true, name = 'calls' },
+	{ i32, mut = true, name = 'fails' },
+	{ i32, mut = true, name = 'drops' },
 }, { name = 'jitcell' })
+local JITDROPS = 8
 local functy = M.struct({
 	{ i8, name = 'type' },
 	{ i32, name = 'id' },
@@ -372,9 +382,18 @@ local newtblsz = func(i32, M.ref(tbl), function(f, sz)
 end)
 
 -- A fresh jitcell, for a new function that isn't a closure of another
+local cellid = M.global(i32, true)
 local function newjitcell(f)
 	f:i32(0)
 	f:refnull(jitfty)
+	f:loadg(cellid)
+	f:i32(1)
+	f:add()
+	f:storeg(cellid)
+	f:loadg(cellid)
+	f:refnull(vals)
+	f:i32(0)
+	f:i32(0)
 	f:structnew(jitcell)
 end
 
@@ -459,6 +478,7 @@ return {
 	JITNRES = JITNRES,
 	jitcell = jitcell,
 	newjitcell = newjitcell,
+	JITDROPS = JITDROPS,
 	stack = stack,
 	frames = frames,
 	coro = coro,

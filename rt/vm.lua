@@ -134,6 +134,22 @@ local hotcode = func(R.functy, R.jitfty, function(f, fn)
 	f:add()
 	f:tee(n)
 	f:structset(alloc.jitcell, 'hot')
+	-- half way there eval starts noting what it calls, for the JIT to inline
+	f:load(n)
+	f:i32(JITHOT // 2)
+	f:eq()
+	f:load(cell)
+	f:structget(alloc.jitcell, 'calls')
+	f:refisnull()
+	f:band()
+	f:iff(function()
+		f:load(cell)
+		f:load(fn)
+		f:structget(functy, 'bc')
+		f:arraylen()
+		f:arraynewdefault(vals)
+		f:structset(alloc.jitcell, 'calls')
+	end)
 	f:load(n)
 	f:i32(JITHOT)
 	f:eq()
@@ -1315,7 +1331,7 @@ end
 local function jitflush(ctx)
 	if ctx.jit then
 		cg(ctx, function(f)
-			f:gap{ kind = 'flush', sp = ctx.js.sp }
+			f:gap{ kind = 'flush', sp = ctx.js.sp, inner = f.scope - ctx.jitroot }
 		end)
 	end
 end
@@ -1460,6 +1476,11 @@ defMop('CallChain', function(mop, ctx)
 			end)
 			f:load(r.r)
 		else
+			if not ctx.jit and not ctx.hooked and not mop[2] then
+				f:load(ctx.fn.r)
+				f:load(ctx.pc.r)
+				f:call(frame.sawcall)
+			end
 			chain()
 		end
 		switchframe(f, ctx, scopes, not mop[3])
@@ -2242,6 +2263,8 @@ local function jitpieces(jm)
 	-- the frames it started with, & gstack while writing back, see wbguard
 	local entryframes = f:locals(R.frames)
 	local curstack = f:locals(R.stack)
+	-- this function's own consts & frees, inlined calls use the locals the ops read for theirs (see fnenter)
+	local ownconsts, ownfrees = f:locals(R.vals, 2)
 	-- dcall's function & args (dret's results), the callee's base, & its function's slot
 	local dfn = f:locals(V)
 	local dout = table.pack(f:locals(V, alloc.JITNARG))
@@ -2469,6 +2492,10 @@ local function jitpieces(jm)
 		f:store(entrystack)
 		f:loadg(gframes)
 		f:store(entryframes)
+		f:load(ctx.consts.r)
+		f:store(ownconsts)
+		f:load(ctx.frees.r)
+		f:store(ownfrees)
 		-- a direct call packs its frame index & arg count in dargs, see dcall
 		f:load(dargs)
 		f:i32(0)
@@ -3209,6 +3236,31 @@ local function jitpieces(jm)
 			gpush()
 		end
 	end
+	-- dcall2 for a ReturnCall when the first piece inlined a builtin that gives 1 result: with dinl 1 that's pushed
+	-- for the Return after it, else it's a tail call
+	local function dcalltail()
+		f:load(dinl)
+		f:eqz()
+		f:iff(function()
+			dcall2(0, true)
+		end)
+		js.dead = false
+		f:load(outs[1])
+		gpush()
+	end
+	-- dcall2 in a function inlined into this one: no frame to call from, so without a builtin inlined it leaves
+	local function dcallin(retc)
+		f:load(dinl)
+		f:eqz()
+		f:iff(function()
+			f:gap{ kind = 'flush', sp = js.sp, inner = f.scope - ctx.jitroot }
+			f:unreach()
+		end)
+		for i = 1, retc do
+			f:load(outs[i])
+			gpush()
+		end
+	end
 	-- dcalls[argc + 1], icalls[((bi - 1) * (JITNARG + 1) + argc) * (JITNRES + 1) + retc + 1] (false for none)
 	-- & dchains[(k * (JITNARG + 1) + m) * 2 + tail + 1] are a call's first piece, & dcalls2[retc + 1] its second,
 	-- dcalls2[JITNRES + 2] for a tail call. nopiece is jit.lua's for a call's second piece when the first isn't
@@ -3224,6 +3276,18 @@ local function jitpieces(jm)
 		dcalls2[retc + 1] = slotpiece(function() dcall2(retc) end)
 	end
 	dcalls2[#dcalls2+1] = slotpiece(function() dcall2(0, true) end)
+	local dcallt = slotpiece(dcalltail)
+	local dcalls3 = {}
+	for retc = 0, alloc.JITNRES do
+		dcalls3[retc + 1] = slotpiece(function() dcallin(retc) end)
+	end
+	-- for an inlined function: a call op that always leaves, & a Return, jit.lua writes what that does
+	local leave = slotpiece(function()
+		f:gap{ kind = 'flush', sp = 0, inner = f.scope - ctx.jitroot }
+		f:unreach()
+		js.dead = true
+	end)
+	local inret = slotpiece(function() js.dead = true end)
 	local nopiece = slotpiece(function() end)
 	for argc = 0, alloc.JITNARG do
 		dcalls[argc + 1] = slotpiece(function() dcall(argc) end)
@@ -3366,12 +3430,25 @@ local function jitpieces(jm)
 		f:call(alloc.newf64)
 		f:pop()
 	end)
+	-- strict 'spec' is for a type that was guessed (see jit.lua): nil is only fine when the function starts
+	local function fail(site)
+		f:load(entrystack)
+		f:load(ctx.base.r)
+		site()
+		f:call(frame.jitfail)
+	end
 	local function other(strict, ty)
 		if strict then
 			f:load(tv)
 			f:refisnull()
+			if strict == 'spec' then
+				f:load(ctx.pc.r)
+				f:eqz()
+				f:band()
+			end
 			f:eqz()
 			f:iff(function()
+				fail(function() f:i32(-1) end)
 				f:i32(3)
 				f:ret()
 			end)
@@ -3419,6 +3496,78 @@ local function jitpieces(jm)
 		end)
 		f:pop()
 	end) end
+	-- For functions inlined into this one, see jit.lua.
+	-- inlfn: (value, id) to the function or null, isnull: is it null
+	local inlfn = snippet(function()
+		f:push(V)
+		f:push(i32)
+		f:call(frame.inlfn)
+		f:pop()
+	end)
+	local isnull = snippet(function()
+		f:push(R.functy)
+		f:refisnull()
+		f:pop()
+	end)
+	-- the function on the stack's consts & frees are what ops read, & this function's own again
+	local fnenter = snippet(function()
+		f:push(R.functy)
+		f:tee(cfn)
+		f:structget(functy, 'consts')
+		f:store(ctx.consts.r)
+		f:load(cfn)
+		f:structget(functy, 'frees')
+		f:store(ctx.frees.r)
+	end)
+	local fnleave = snippet(function()
+		f:load(ownconsts)
+		f:store(ctx.consts.r)
+		f:load(ownfrees)
+		f:store(ctx.frees.r)
+	end)
+	local nilv = snippet(function()
+		f:refnull(M.heap.eq)
+		f:pop()
+	end)
+	-- helpers with their args on the stack
+	local function helper(fn, args, res)
+		return snippet(function()
+			for _, ty in ipairs(args) do
+				f:push(ty)
+			end
+			f:call(fn)
+			if res then
+				f:pop()
+			end
+		end)
+	end
+	local deoptcall = helper(frame.deoptcall, { i32, i32, i32 })
+	local deoptloc = helper(frame.deoptloc, { i32, V })
+	local deoptend = helper(frame.deoptend, { i32 })
+	local peekn = helper(nthtmp, { i32 }, true)
+	-- site on the stack
+	local failsite = snippet(function()
+		f:push(i32)
+		f:store(cbase)
+		fail(function() f:load(cbase) end)
+	end)
+	-- is an object an int, a float
+	local isint = snippet(function()
+		f:push(V)
+		f:tee(tv)
+		f:reftest(M.ref(M.heap.i31))
+		f:load(tv)
+		f:reftest(M.ref(int))
+		f:bor()
+		f:pop()
+	end)
+	local isflt = snippet(function()
+		f:push(V)
+		f:reftest(M.ref(float))
+		f:pop()
+	end)
+	local fnty = {}
+	jm:encodevt(fnty, R.functy)
 	-- the locals' declarations, without their count: the JIT adds one for Lua's params & locals
 	local vty, i64ty, f64ty = {}, {}, {}
 	jm:encodevt(vty, V)
@@ -3449,6 +3598,10 @@ local function jitpieces(jm)
 		dchains = dchains,
 		dcalls2 = dcalls2,
 		nopiece = nopiece,
+		dcallt = dcallt,
+		dcalls3 = dcalls3,
+		leave = leave,
+		inret = inret,
 		icalls = icalls,
 		vsels = vsels,
 		-- 0 based, the args follow it
@@ -3464,6 +3617,21 @@ local function jitpieces(jm)
 		unboxflt = unboxflt(),
 		unboxintx = unboxint(true),
 		unboxfltx = unboxflt(true),
+		unboxints = unboxint('spec'),
+		unboxflts = unboxflt('spec'),
+		inlfn = inlfn,
+		isnull = isnull,
+		fnenter = fnenter,
+		fnleave = fnleave,
+		nilv = nilv,
+		deoptcall = deoptcall,
+		deoptloc = deoptloc,
+		deoptend = deoptend,
+		peekn = peekn,
+		failsite = failsite,
+		isint = isint,
+		isflt = isflt,
+		fnty = bytestr(fnty, 1, #fnty),
 		-- 0 based local indices. Lua's params & locals come after all of these
 		loc0 = #f.localty,
 		pclocal = ctx.pc.r - 1,

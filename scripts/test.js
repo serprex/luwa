@@ -38,6 +38,114 @@ const cases = [
 	["return 256 >> 4", 16],
 	["return 1 << 64", 0],
 	["return -1 >> 1", 0x7fffffffffffffffn],
+	// functions the JIT inlines, & now & then something that makes it leave the inlined code
+	[`local N = 60000
+	local function odd(i) return i > N - 300 and i % 7 == 0 end
+	local function one(x) return 1 end
+	local function str(x) return 'a' .. x end
+	local function none() end
+	local function two(x) return x, x * 2 end
+	local f, s, strs, nils = one, 0, 0, 0
+	for i = 1, N do
+		f = one
+		if odd(i) then f = (i % 3 == 0) and str or (i % 3 == 1) and none or two end
+		local a, b = f(i)
+		if type(a) == 'string' then strs = strs + #a elseif a == nil then nils = nils + 1 else s = s + a end
+		if b then s = s + b end
+	end
+	return table.concat({ s, strs, nils }, ' ')`, "2573804 90 14"],
+	[`local N = 60000
+	local function odd(i) return i > N - 300 and i % 7 == 0 end
+	local mt = { __add = function(a, b) return 5 end,
+		__index = function(t, k) return k == 'x' and 7 or nil end,
+		__newindex = function(t, k, v) rawset(t, k, v * 2) end }
+	local cnt = 0
+	local function upd(o, p)
+		cnt = cnt + 1
+		o.n = (o.n or 0) + 1
+		local v = p.x + o.y
+		o.z = v
+		return v, o.n
+	end
+	local s = 0
+	local o, w = { y = 1 }, setmetatable({ y = 2 }, mt)
+	local p, q = { x = 3 }, setmetatable({}, mt)
+	for i = 1, N do
+		local a, b = upd(o, p)
+		s = s + a + b
+		if odd(i) then
+			local a, b = upd(w, q)
+			s = s + a + b
+			w.z = nil
+			o.y = setmetatable({}, mt)
+			s = s + upd(o, p)
+			o.y = 1
+		end
+	end
+	return table.concat({ s, cnt, o.n, w.n }, ' ')`, "1800278041 60086 60043 44"],
+	[`local N = 60000
+	local function odd(i) return i > N - 300 and i % 7 == 0 end
+	local function pick(a, b, c) return a and b or c end
+	local s = 0
+	for i = 1, N do
+		s = s + pick(i % 2 == 0, i, 0.5) * pick(i % 3 == 0 and i > 5, i % 5 == 0 and 2 or 3, pick(nil, 1, 4))
+		if odd(i) then s = s + #tostring(pick(false, 1, 'abc')) end
+	end
+	return table.concat({ s }, ' ')`, "3240114129.5"],
+	[`local N = 60000
+	local function odd(i) return i > N - 300 and i % 7 == 0 end
+	local function add(a, b) return a + b end
+	local function viatail(a, b) return add(a, b) end
+	local function viatail2(a) return viatail(a, 1) end
+	local function fl(x) return math.floor(x) end
+	local function top(i) return viatail2(i) end
+	local s = 0
+	local mt = setmetatable({}, { __add = function() return 100 end })
+	for i = 1, N do
+		s = s + viatail2(i) + top(i) + fl(i / 2)
+		if odd(i) then s = s + viatail2(mt) + top(mt) + top('3') end
+	end
+	return table.concat({ s }, ' ')`, "4500188772"],
+	[`local N = 60000
+	local function odd(i) return i > N - 300 and i % 7 == 0 end
+	local mt = setmetatable({}, { __mul = function(a, b) return 11 end, __index = function(t, k) return 3 end })
+	local function m(a, b) return a * b end
+	local function q(a, b, c) local t = a + m(b, c) return 1 + (2 + m(t, c)) end
+	local s = 0
+	for i = 1, N do
+		s = s + (i + q(i % 10, 2, 3))
+		if odd(i) then s = s + (i + q(1, mt, 2)) end
+	end
+	return table.concat({ s }, ' ')`, "1804674711"],
+	[`local N = 60000
+	local function odd(i) return i > N - 300 and i % 7 == 0 end
+	local mt = { __index = function(t, k) return coroutine.yield(k) end }
+	local function get(o) local a = 1 + o.v return a + 1 end
+	local co = coroutine.wrap(function()
+		local plain, w, s = { v = 1 }, setmetatable({}, mt), 0
+		for i = 1, N do
+			s = s + get(plain)
+			if odd(i) then s = s + get(w) end
+		end
+		return 'done', s
+	end)
+	local n, a, b = 0, co()
+	while a ~= 'done' do n = n + 1; a, b = co(n) end
+	return table.concat({ n, a, b }, ' ')`, "43 done 181032"],
+	[`local N = 60000
+	local function odd(i) return i > N - 300 and i % 7 == 0 end
+	local function f(x) return x + 1 end
+	local function nilf() end
+	local s, n, v = 0, 0
+	for k = 1, 40 do
+		for i = 1, 3000 do
+			local g = (k > 20 and i % 1000 == 0) and nilf or f
+			v = g(i)
+			if v then s = s + v else n = n + 1 end
+			if v == nil then for j = 1, 3 do if v == nil then n = n + 1 end end end
+		end
+	end
+	return table.concat({ s, n }, ' ')`, "180059940 240"],
 	// folded constants give what the ops do at run time: how many differ
 	[`local vals = { '1', '-1', '0', '-7', '0.0', '-0.0', '2^53', 'math.mininteger', '1e308', '0/0', '1.5', '64', '-65', 'nil' }
 	local function run(src)
