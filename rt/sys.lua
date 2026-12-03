@@ -72,4 +72,8 @@ return {
 	'_udnew',
 	'_hook',
 	'assert',
+	'_smatch',
+	'_sfind',
+	'_gmstep',
+	'_fmt',
 }

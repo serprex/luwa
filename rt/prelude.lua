@@ -1076,27 +1076,19 @@ local getcaptures <const> = function(level, s, e, whole)
 end
 
 local findplain <const> = _luwa.findplain
+local smatch <const>, sfind <const>, gmstep <const> = _luwa.smatch, _luwa.sfind, _luwa.gmstep
 local tconcat <const> = _luwa.concat
 -- Where p first matches s from init: start, end (just past the match) & capture count, or nil.
 -- A plain find has no captures
 local strfind <const> = function(s, p, init, plain, find)
-	if _type(s) ~= 'string' then
-		if _type(s) ~= 'number' then
-			_error("bad argument #1 (string expected)")
-		end
-		s = s .. ''
-	end
-	if _type(p) ~= 'string' then
-		if _type(p) ~= 'number' then
-			_error("bad argument #2 (string expected)")
-		end
-		p = p .. ''
-	end
+	local name = find and 'find' or 'match'
+	s = checkstr(s, 1, name, 2)
+	p = checkstr(p, 2, name, 2)
 	local slen = #s
 	if init == nil then
 		init = 1
 	else
-		init = posrelat(init, slen)
+		init = posrelat(checkint(init, 3, name, 3), slen)
 	end
 	if init < 1 then
 		init = 1
@@ -1112,9 +1104,10 @@ local strfind <const> = function(s, p, init, plain, find)
 	end
 	return s1, e, level
 end
+-- string.find's long way, for what sfind doesn't do.
 -- Takes 1 capture into a local: a call after other values in a return keeps every result, which isn't a
 -- direct call in JIT'd code
-function string.find(s, p, init, plain)
+local findslow <const> = function(s, p, init, plain)
 	local s1, e, level = strfind(s, p, init, plain, true)
 	if not s1 then
 		return nil
@@ -1129,9 +1122,24 @@ function string.find(s, p, init, plain)
 	end
 	return s1, e - 1, checkcaps(wcaptures())
 end
+-- sfind & smatch end with nil or true when they did it, false when it takes the long way.
+-- Tests of nil & truth are cheaper than comparing with false
+function string.find(s, p, init, plain)
+	local s1, e, c, two = sfind(s, p, init, plain)
+	if two then
+		return s1, e, c
+	elseif two == nil then
+		if s1 then
+			return s1, e
+		end
+		return nil
+	end
+	return findslow(s, p, init, plain)
+end
 string_find = string.find
+-- string.match's long way, for what smatch doesn't do.
 -- Takes 1 or 2 captures into locals: a vararg function called directly costs more than this
-function string.match(s, p, init)
+local matchslow <const> = function(s, p, init)
 	local s1, e, level = strfind(s, p, init, false, false)
 	if not s1 then
 		return nil
@@ -1149,34 +1157,42 @@ function string.match(s, p, init)
 	end
 	return checkcaps(wcaptures())
 end
+function string.match(s, p, init)
+	local a, b, two = smatch(s, p, init)
+	if two then
+		return a, b
+	elseif two == nil then
+		return a
+	end
+	return matchslow(s, p, init)
+end
 function string.gmatch(s, p, init)
 	s = s .. ''
 	p = p .. ''
 	local pos = 1
 	if init ~= nil then
-		pos = posrelat(init, #s)
+		pos = posrelat(checkint(init, 3, 'gmatch', 3), #s)
 		if pos < 1 then
 			pos = 1
 		end
 	end
 	local lastmatch = 0
+	-- pos is read first so it's upvalue 1, as the tests of C closures' upvalues want one there
 	return function()
-		if pos > #s + 1 then
-			return nil
-		end
-		local s1, e, level = wmatch(s, p, pos, 1, 0, lastmatch)
-		if s1 <= 0 then
-			if s1 < 0 then
-				matcherr(s1)
+		local at = pos
+		local e, a, b, two = gmstep(s, p, at, lastmatch)
+		if e then
+			pos = e
+			lastmatch = e
+			if two then
+				return a, b
+			elseif two == nil then
+				return a
 			end
-			return nil
+			return checkcaps(wcaptures())
+		elseif a then
+			matcherr(a)
 		end
-		pos = e
-		lastmatch = e
-		if level == 0 then
-			return (wcapture(1, s1, e))
-		end
-		return checkcaps(wcaptures())
 	end
 end
 string_gmatch = string.gmatch
@@ -1210,9 +1226,14 @@ local replparts <const> = function(repl)
 	end
 	return parts, n
 end
-function string.gsub(s, p, repl, maxn)
+-- string.gsub's long way, for what wgsub doesn't do. tried is what wgsub gave on these args,
+-- nil when they weren't all strings with maxn nil or an int
+local gsubslow <const> = function(s, p, repl, maxn, tried)
 	s = s .. ''
 	p = p .. ''
+	if maxn ~= nil then
+		maxn = checkint(maxn, 4, 'gsub', 4)
+	end
 	local rty = _type(repl)
 	if rty == 'number' then
 		repl = repl .. ''
@@ -1223,14 +1244,15 @@ function string.gsub(s, p, repl, maxn)
 	end
 	-- a string repl is done in wasm, unless it gives false
 	if rty == 'string' and (maxn == nil or math_type(maxn) == 'integer') then
-		local mx = #s + 1
-		if maxn ~= nil and maxn < mx then
-			mx = maxn < 0 and 0 or maxn
+		local r = tried
+		if r == nil then
+			local n
+			r, n = wgsub(s, p, repl, maxn)
+			if n then
+				return r, n
+			end
 		end
-		local r, n = wgsub(s, p, repl, mx)
-		if n then
-			return r, n
-		elseif r then
+		if r then
 			matcherr(r)
 		end
 	end
@@ -1285,9 +1307,14 @@ function string.gsub(s, p, repl, maxn)
 				end
 			end
 		else
+			-- 0 or 1 captures without getcaptures, which is vararg
 			local v
 			if rty == 'table' then
 				v = repl[getcapture(1, s1, e)]
+			elseif level == 0 then
+				v = repl(string_sub(s, s1, e - 1))
+			elseif level == 1 then
+				v = repl(getcapture(1, s1, e))
 			else
 				v = repl(getcaptures(level, s1, e, true))
 			end
@@ -1321,6 +1348,14 @@ function string.gsub(s, p, repl, maxn)
 		_error('not enough memory')
 	end
 	return r, n
+end
+-- wgsub gives r & n, else nil when the args aren't all strings, false or an error code
+function string.gsub(s, p, repl, maxn)
+	local r, n = wgsub(s, p, repl, maxn)
+	if n then
+		return r, n
+	end
+	return gsubslow(s, p, repl, maxn, r)
 end
 string_gsub = string.gsub
 
@@ -1640,7 +1675,13 @@ local FL_X <const> = FMINUS | FALT | FZERO
 local FL_F <const> = FMINUS | FPLUS | FALT | FZERO | FSPACE
 
 local host <const> = _luwa.host
+local wfmt <const> = _luwa.fmt
 function string.format(...)
+	-- the usual formats in wasm, the rest here
+	local r = wfmt(...)
+	if r then
+		return r
+	end
 	local argc = _select('#', ...)
 	local fmt = ...
 	fmt = checkstr(fmt, 1, 'format', argc)
