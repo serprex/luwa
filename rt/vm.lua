@@ -2328,6 +2328,10 @@ local function jitpieces(jm)
 	ctx.myat, ctx.dargs = myat, dargs
 	local farr = f:locals(R.i32s)
 	local cfn = f:locals(R.functy)
+	-- for idxk
+	local ikey = f:locals(V)
+	local iarr = f:locals(R.vals)
+	local ipair = f:locals(i32)
 	local ccode = f:locals(R.jitfty)
 	-- the frames it started with, & gstack while writing back, see wbguard
 	local entryframes = f:locals(R.frames)
@@ -3359,6 +3363,72 @@ local function jitpieces(jm)
 	end)
 	local inret = slotpiece(function() js.dead = true end)
 	local nopiece = slotpiece(function() end)
+	-- Idx when the key is a const string just pushed: looks in the first 2 pairs idxget would, & gives the value when
+	-- one has the key & it's not nil. Else it's the normal Idx. The khash gap is i32.const of the key's hash * 2
+	local idxk = slotpiece(function()
+		f:block(function(done)
+			f:block(function(hit)
+				f:block(function(slow)
+					gpop()
+					f:store(ikey)
+					gpop()
+					f:tee(tv)
+					f:reftest(M.ref(tbl))
+					f:eqz()
+					f:brif(slow)
+					f:load(tv)
+					f:refcast(R.tbl)
+					f:structget(tbl, 'hash')
+					f:tee(iarr)
+					f:gap{ kind = 'khash' }
+					f:push(i32)
+					f:load(iarr)
+					f:arraylen()
+					f:i32(1)
+					f:sub()
+					f:band()
+					f:tee(ipair)
+					f:arrayget(vals)
+					f:load(ikey)
+					f:refeq()
+					f:eqz()
+					f:iff(function()
+						f:load(iarr)
+						f:load(ipair)
+						f:i32(2)
+						f:add()
+						f:load(iarr)
+						f:arraylen()
+						f:i32(1)
+						f:sub()
+						f:band()
+						f:tee(ipair)
+						f:arrayget(vals)
+						f:load(ikey)
+						f:refeq()
+						f:eqz()
+						f:brif(slow)
+					end)
+					f:load(iarr)
+					f:load(ipair)
+					f:i32(1)
+					f:add()
+					f:arrayget(vals)
+					f:tee(tv)
+					f:refisnull()
+					f:eqz()
+					f:brif(hit)
+				end)
+				js.sp = 0
+				gens[ops.Idx]({})
+				f:br(done)
+			end)
+			js.dead = false
+			js.sp = -2
+			f:load(tv)
+			gpush()
+		end)
+	end)
 	for argc = 0, alloc.JITNARG do
 		dcalls[argc + 1] = slotpiece(function() dcall(argc) end)
 	end
@@ -3700,6 +3770,7 @@ local function jitpieces(jm)
 		dchains = dchains,
 		dcalls2 = dcalls2,
 		nopiece = nopiece,
+		idxk = idxk,
 		dcallt = dcallt,
 		dcalls3 = dcalls3,
 		leave = leave,
