@@ -1457,6 +1457,7 @@ end)
 -- inline lists the arg counts a Call op can have to get the builtin inlined.
 -- varg: inlined at a CallVarg op with 1 fixed arg, A.nvarg & A.varg(i) read the caller's varargs.
 --   Also at a ReturnCallVarg, where A.exact says the results it gives have to be all of them.
+-- one: it always gives 1 result, so it can be inlined at a tail call.
 -- name is the builtin's name in rt.lua & sys.lua
 local builtins = {}
 local function builtin(name, def)
@@ -1470,6 +1471,7 @@ local function IsHash(s)
 end
 
 builtin('type', {
+	one = true,
 	op = bc.BType,
 	vparam = true,
 	inline = { 1 },
@@ -1493,6 +1495,7 @@ builtin('type', {
 	end,
 })
 builtin('math_type', {
+	one = true,
 	op = bc.BMathType,
 	params = 1,
 	inline = { 1 },
@@ -1504,6 +1507,7 @@ builtin('math_type', {
 	end,
 })
 builtin('rawequal', {
+	one = true,
 	op = bc.BRawequal,
 	params = 2,
 	inline = { 2 },
@@ -1512,6 +1516,7 @@ builtin('rawequal', {
 	end,
 })
 builtin('rawlen', {
+	one = true,
 	op = bc.BRawlen,
 	params = 1,
 	inline = { 1 },
@@ -1523,6 +1528,7 @@ builtin('rawlen', {
 	end,
 })
 builtin('rawget', {
+	one = true,
 	op = bc.BRawget,
 	params = 2,
 	inline = { 2 },
@@ -1534,6 +1540,7 @@ builtin('rawget', {
 	end,
 })
 builtin('math_abs', {
+	one = true,
 	op = bc.BMathAbs,
 	params = 1,
 	inline = { 1 },
@@ -1561,9 +1568,10 @@ local function round(fn)
 		}, A.bail)
 	end
 end
-builtin('math_floor', { op = bc.BMathFloor, params = 1, inline = { 1 }, body = round(Floor) })
-builtin('math_ceil', { op = bc.BMathCeil, params = 1, inline = { 1 }, body = round(Ceil) })
+builtin('math_floor', { one = true, op = bc.BMathFloor, params = 1, inline = { 1 }, body = round(Floor) })
+builtin('math_ceil', { one = true, op = bc.BMathCeil, params = 1, inline = { 1 }, body = round(Ceil) })
 builtin('math_sqrt', {
+	one = true,
 	op = bc.BMathSqrt,
 	params = 1,
 	inline = { 1 },
@@ -1575,6 +1583,7 @@ builtin('math_sqrt', {
 	end,
 })
 builtin('setmetatable', {
+	one = true,
 	op = bc.BSetmetatable,
 	params = 2,
 	inline = { 2 },
@@ -1601,6 +1610,7 @@ builtin('assert', {
 })
 -- string.byte(s) & string.byte(s, i): one byte, i in 1..#s
 builtin('string_byte', {
+	one = true,
 	inline = { 1, 2 },
 	body = function(b, A)
 		local function byte(b, s, i)
@@ -1621,6 +1631,7 @@ builtin('string_byte', {
 })
 -- string.char(c): c in 0..255
 builtin('string_char', {
+	one = true,
 	inline = { 1 },
 	body = function(b, A)
 		b:Typeck({A.arg(0)}, {
@@ -1636,6 +1647,7 @@ builtin('string_char', {
 })
 -- string.sub(s, i) & string.sub(s, i, j), i & j fitting an i31
 builtin('string_sub', {
+	one = true,
 	inline = { 2, 3 },
 	body = function(b, A)
 		local function sub(b, s, i, j)
