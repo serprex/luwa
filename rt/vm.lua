@@ -1820,14 +1820,15 @@ local hookstep = func(i32, i32, R.functy, i32, function(f, pc, op, fn)
 		f:band()
 		f:eqz()
 		f:eqz()
-		-- ops C Lua has no instruction for don't count: reading & writing locals, which are its registers, & boxing
+		-- ops C Lua has no instruction for don't count: reading & writing locals, which are its registers, boxing,
+		-- & Dup & Swap
 		f:load(op)
 		f:i32(64)
 		f:ltu()
 		f:iff(i32, function()
 			local m = 0
 			for _, o in ipairs{ ops.LoadLocal, ops.LoadParam, ops.LoadParamBox, ops.LoadLocalBox, ops.BoxParam,
-					ops.BoxLocal, ops.StoreLocal, ops.StoreParam } do
+					ops.BoxLocal, ops.StoreLocal, ops.StoreParam, ops.Dup, ops.Swap } do
 				assert(o < 64)
 				m = m | 1 << o
 			end
