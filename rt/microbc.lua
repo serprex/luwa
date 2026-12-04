@@ -666,6 +666,12 @@ mkMop('SetOut', {
 	stmt = true,
 	arg = {'atom', 'obj'},
 })
+-- SetOutN(x) sets the 1 result as an i64 or f64, where it stays unboxed
+mkMop('SetOutN', function(args)
+	local t = out(args[1])
+	assert(t == 'i64' or t == 'f64', 'SetOutN: expects an i64 or f64')
+	return { stmt = true, arg = { t } }
+end)
 mkMop('Bail', {
 	exit = true,
 })
@@ -918,6 +924,13 @@ local function NumObj(b, x)
 	else
 		return b:IntObjFromInt64(x)
 	end
+end
+-- Box an i32, i64 or f64
+local function Box(b, x)
+	if out(x) == 'i32' then
+		return b:IntObjFromInt(x)
+	end
+	return NumObj(b, x)
 end
 local function Nil() return Obj(NIL) end
 local function False() return Obj(FALSE) end
@@ -1509,13 +1522,14 @@ end)
 -- With op the builtin's bytecode is that op then Return (see rt.lua), its args are its params, or with vparam
 -- its 1 arg is a vararg. Where inlined code bails, the op calls the prelude's argfn instead (ArgErr).
 -- body(b, A) ends each branch with A.ret(b, results) or A.bail(b), which makes the normal call instead.
+-- A.num(b, x) is the number result x (an i32, i64 or f64) as an object, or as it is where the result stays unboxed.
 -- A.arg(i) is arg i from 0, nil past the args, A.argc how many args, A.retc how many results the call keeps.
 -- inline lists the arg counts a Call op can have to get the builtin inlined, rets the counts of results it keeps
 -- (any when there's no rets).
 -- varg: inlined at a CallVarg op with 1 fixed arg, A.nvarg & A.varg(i) read the caller's varargs.
 --   Also at a ReturnCallVarg, where A.exact says the results it gives have to be all of them.
 -- res: it always gives 1 result, so it can be inlined at a tail call. 'i64' or 'f64' when that's most likely an int
---   or float, else '*'
+--   or float, else '*'. With 'i64' or 'f64' there's also a version giving that unboxed, its other results bail
 -- name is the builtin's name in rt.lua & sys.lua
 local builtins = {}
 local function builtin(name, def)
@@ -1580,8 +1594,8 @@ builtin('rawlen', {
 	inline = { 1 },
 	body = function(b, A)
 		b:Typeck({A.arg(0)}, {
-			{types.str, function(b, s) A.ret(b, { b:IntObjFromInt(LoadStrLen(s)) }) end},
-			{types.tbl, function(b, t) A.ret(b, { b:IntObjFromInt(b:LoadTblLen(t)) }) end},
+			{types.str, function(b, s) A.ret(b, { A.num(b, LoadStrLen(s)) }) end},
+			{types.tbl, function(b, t) A.ret(b, { A.num(b, b:LoadTblLen(t)) }) end},
 		}, A.bail)
 	end,
 })
@@ -1620,8 +1634,8 @@ local function round(fn)
 			{types.float, function(b, x)
 				local r = fn(LoadFlt(x))
 				b:If(FltFitsInt(r),
-					function(b) A.ret(b, { b:IntObjFromInt64(Flt64Int(r)) }) end,
-					function(b) A.ret(b, { b:FltObjFromFlt(r) }) end)
+					function(b) A.ret(b, { A.num(b, Flt64Int(r)) }) end,
+					function(b) A.ret(b, { A.num(b, r) }) end)
 			end},
 		}, A.bail)
 	end
@@ -1635,8 +1649,8 @@ builtin('math_sqrt', {
 	inline = { 1 },
 	body = function(b, A)
 		b:Typeck({A.arg(0)}, {
-			{types.float, function(b, x) A.ret(b, { b:FltObjFromFlt(Sqrt(LoadFlt(x))) }) end},
-			{types.int, function(b, i) A.ret(b, { b:FltObjFromFlt(Sqrt(Int64Flt(LoadInt(i)))) }) end},
+			{types.float, function(b, x) A.ret(b, { A.num(b, Sqrt(LoadFlt(x))) }) end},
+			{types.int, function(b, i) A.ret(b, { A.num(b, Sqrt(Int64Flt(LoadInt(i)))) }) end},
 		}, A.bail)
 	end,
 })
@@ -1673,7 +1687,7 @@ builtin('string_byte', {
 	body = function(b, A)
 		local function byte(b, s, i)
 			b:If(And(Le(Int(1), i), Le(i, LoadStrLen(s))),
-				function(b) A.ret(b, { b:IntObjFromInt(StrByte(s, Sub(i, Int(1)))) }) end,
+				function(b) A.ret(b, { A.num(b, StrByte(s, Sub(i, Int(1)))) }) end,
 				A.bail)
 		end
 		if A.argc == 1 then
@@ -1954,6 +1968,7 @@ for _, bi in ipairs(builtins) do
 				arg = function(i) return args[i + 1] or Nil() end,
 				ret = function(b, res) b:Push(res[1] or Nil()) end,
 				bail = function(b) b:ArgErr(table.unpack(args)) end,
+				num = Box,
 			}
 			if not bi.vparam then
 				bi.body(b, A)
@@ -1968,8 +1983,9 @@ end
 
 -- The microcode of builtin bi inlined at a call of argc args keeping retc results, or with varg at a CallVarg.
 -- With exact it has to give exactly retc results, else it bails (for a tail call, which returns them all).
+-- With rep ('i64' or 'f64') it keeps 1 result, unboxed with SetOutN, & bails when that's another type.
 -- Gives the block & its error, if any
-local function inline(bi, argc, retc, varg, exact)
+local function inline(bi, argc, retc, varg, exact, rep)
 	return mkblock(function(b)
 		local A = {
 			argc = not varg and argc or nil,
@@ -1982,7 +1998,31 @@ local function inline(bi, argc, retc, varg, exact)
 				end
 			end,
 			bail = function(b) b:Bail() end,
+			num = Box,
 		}
+		if rep then
+			A.num = function(b, x)
+				return out(x) == 'i32' and Extend(x) or x
+			end
+			A.ret = function(b, res)
+				local v = res[1] or Nil()
+				local t = out(v)
+				-- the object type of rep
+				local ot = rep == 'i64' and 'int' or 'float'
+				local function set(b, x)
+					b:SetOutN(rep == 'i64' and LoadInt(x) or LoadFlt(x))
+				end
+				if t == rep then
+					b:SetOutN(v)
+				elseif t == ot then
+					set(b, v)
+				elseif t == 'i64' or t == 'f64' or t == 'int' or t == 'float' then
+					b:Bail()
+				else
+					b:Typeck({v}, { {types[ot], set} }, function(b) b:Bail() end)
+				end
+			end
+		end
 		if varg then
 			A.nvarg = b:VargCount()
 			A.varg = VargGet

@@ -82,9 +82,11 @@ local jitfty = M.functype(jitparams, { i32 })
 -- calls is what eval saw each call op call, by the pc after the opcode: null for nothing yet, a function,
 -- or an i31 for different ones, a call chain or a call not to inline. It's made when the function is half way to hot.
 -- It also has the types eval saw table & box reads give, by the same pc, & calls, by the pc after the op, as an i31 of 1 for int, 2 for float & 4 for
--- others or a wrong guess. After the bytecode's length + 1 it has that for each param, & for each local only the 4.
+-- others or a wrong guess, | 8 once an op there took a slow path its JIT'd code left out (frame.slowfail).
+-- After the bytecode's length + 1 it has that for each param, & for each local only the 4.
 -- lv says which locals with a guessed type are used later, a bit each by pc (frame.badentry)
--- fails counts how often its JIT'd code had to leave inlined code or found a type it didn't guess (frame.jitfail).
+-- fails counts how often its JIT'd code had to leave inlined code, found a type it didn't guess, or took a slow
+-- path it left out (frame.jitfail).
 -- drops is how many times that made it drop its code, at JITDROPS it's compiled without guesses
 local jitcell = M.struct({
 	{ i32, mut = true, name = 'hot' },

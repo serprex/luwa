@@ -715,6 +715,8 @@ function funcmeta:pushscope(kind, params, results)
 end
 function funcmeta:popscope()
 	local sc = self.scopes[self.scope]
+	-- where its code ends, before its end or else
+	sc.endpos = #self.bcode
 	self:checktop(sc.results)
 	if not sc.poly then
 		assert(#self.stack == sc.min + #sc.results, #sc.results == 0 and 'Unexpected stack leftovers' or 'Wrong number of results on stack')
