@@ -5,6 +5,7 @@
 //   scripts/bench.js              every bench
 //   scripts/bench.js table micro/fib   only these
 //   scripts/bench.js micro        every bench in bench/micro
+//   scripts/bench.js x/y.lua      a file outside bench/, from the cwd
 //   scripts/bench.js -n 5         best of 5
 //   scripts/bench.js --native     also time the host's lua
 //   scripts/bench.js --vs dir     also time luwa from another checkout, like a git archive of HEAD
@@ -81,9 +82,9 @@ if (argv[0] === "--wasi") {
 
 	const head = ["bench", ...engines.map(e => e[0]), "luwa/ref"];
 	console.log(head.join("\t"));
-	// One bench's row, its engines run one after another
+	// One bench's row, its engines run one after another. A name ending in .lua is a path from the cwd
 	async function row(name) {
-		const file = path.join(benchdir, name + ".lua");
+		const file = name.endsWith(".lua") ? path.resolve(name) : path.join(benchdir, name + ".lua");
 		const res = [];
 		for (const [, mk] of engines) res.push(await time(...mk(file)));
 		const cols = res.map(r => r.ok ? r.t.toFixed(3) : "err");

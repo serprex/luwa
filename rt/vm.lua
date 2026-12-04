@@ -663,6 +663,12 @@ defMop('SetOut', function(mop, ctx)
 		f:store(ctx.outs[mop[1]])
 	end)
 end)
+defMop('SetOutN', function(mop, ctx)
+	resolve(ctx, mop[1])
+	cg(ctx, function(f)
+		f:store(ctx.outn[mop[1].out])
+	end)
+end)
 defMop('Bail', function(mop, ctx)
 	cg(ctx, function(f)
 		f:br(ctx.bail)
@@ -1406,7 +1412,9 @@ end
 local function jitflush(ctx)
 	if ctx.jit then
 		cg(ctx, function(f)
-			f:gap{ kind = 'flush', sp = ctx.js.sp, inner = f.scope - ctx.jitroot }
+			-- the block it's in, the JIT can leave out the rest of it (see piece)
+			local g = f:gap{ kind = 'flush', sp = ctx.js.sp, inner = f.scope - ctx.jitroot }
+			g.sc = f.scopes[f.scope]
 		end)
 	end
 end
@@ -2375,7 +2383,9 @@ local function jitpieces(jm)
 		cout[i] = cout[i + 1]
 	end
 	local dn, dinl = f:locals(i32, 2)
-	ctx.inargs, ctx.outs = dout, outs
+	-- or its 1 result unboxed, see microbc's inline
+	local outn = { i64 = f:locals(i64), f64 = f:locals(f64) }
+	ctx.inargs, ctx.outs, ctx.outn = dout, outs, outn
 	-- The JIT keeps the top of the Lua stack in these locals between ops, see jit.lua
 	local NSLOT = 16
 	-- & when known to be ints or floats, in these, NSLOT i64s then NSLOT f64s
@@ -2467,14 +2477,21 @@ local function jitpieces(jm)
 	end
 	-- builtins inlined at calls, see microbc's builtins: igens[bi][argc][retc],
 	-- vgens[retc] for select at a CallVarg & vtgen at a ReturnCallVarg
-	local igens, vgens, vsel, vtgen = {}, {}, nil, nil
+	-- ngens[bi][argc] gives bi's 1 result unboxed, for a bi with res i64 or f64
+	local igens, ngens, vgens, vsel, vtgen = {}, {}, {}, nil, nil
 	for bix, bi in ipairs(microbc.builtins) do
-		local function gen(argc, retc, varg, exact)
-			local blk, err = microbc.inline(bi, argc, retc, varg, exact)
+		local function gen(argc, retc, varg, exact, rep)
+			local blk, err = microbc.inline(bi, argc, retc, varg, exact, rep)
 			assert(not err, bi.name .. ': ' .. tostring(err))
 			return genOp(ctx, nil, blk)
 		end
 		igens[bix] = {}
+		ngens[bix] = {}
+		if bi.res and bi.res ~= '*' then
+			for _, argc in ipairs(bi.inline or {}) do
+				ngens[bix][argc] = gen(argc, 1, nil, nil, bi.res)
+			end
+		end
 		local rets = {}
 		for _, retc in ipairs(bi.rets or {}) do
 			rets[retc] = true
@@ -2511,18 +2528,35 @@ local function jitpieces(jm)
 	end
 	-- The code fn emits as a string, & its gaps with pos made relative to it
 	local js = ctx.js
+	-- & pcu, whether it uses the pc local: the JIT sets it at an op's start only for those
 	local function piece(fn)
 		js.sp, js.low, js.top, js.dead = 0, 0, 0, false
 		f:pushscope('block', {}, {})
 		ctx.jitroot = f.scope
 		local start = #f.bcode
 		f.gaps = {}
+		local pcu = false
+		for _, name in ipairs{ 'load', 'store', 'tee' } do
+			local m = f[name]
+			f[name] = function(self, x)
+				if x == ctx.pc.r then
+					pcu = true
+				end
+				return m(self, x)
+			end
+		end
 		fn()
+		f.load, f.store, f.tee = nil, nil, nil
 		f:popscope()
 		for _, g in ipairs(f.gaps) do
+			-- a flush gap that leaves the op branches out of its block: the bytes after it in the block can go
+			if g.sc then
+				g.skip = g.sc.endpos - g.pos
+				g.sc = nil
+			end
 			g.pos = g.pos - start
 		end
-		return { code = bytestr(f.bcode, start + 1, #f.bcode), gaps = f.gaps }
+		return { code = bytestr(f.bcode, start + 1, #f.bcode), gaps = f.gaps, pcu = pcu }
 	end
 	-- ops that use the Lua stack other than with Push, Pop & Peek, leave the op for a call or return,
 	-- or read the frame (VargCount)
@@ -3263,29 +3297,58 @@ local function jitpieces(jm)
 			f:store(dout[k + i])
 		end
 	end
+	-- the call's args from dout, & pushing the function & its args on the Lua stack, see dcall2
+	local function darg(i)
+		f:load(dout[i])
+	end
+	local function dpushargs()
+		f:load(dfn)
+		f:call(tmppush)
+		for i = 1, alloc.JITNARG do
+			f:load(dn)
+			f:i32(i)
+			f:ges()
+			f:iff(function()
+				f:load(dout[i])
+				f:call(tmppush)
+			end)
+		end
+	end
+	-- dcall2's normal call, keeping retc results in outs: callone's fast path, else frame.calln
+	local function normalcall(retc)
+		dcallcore{ retc = retc, arg = darg, keep = true, slow = function()
+			dpushargs()
+			f:load(dn)
+			f:i32(retc)
+			pcnext()
+			f:i32(calltypes.norm)
+			f:call(frame.callone)
+			f:tee(xcode)
+			f:i32(-2)
+			f:eq()
+			f:iff(function()
+				f:load(dn)
+				f:i32(retc)
+				pcnext()
+				f:i32(calltypes.norm)
+				f:i32(0)
+				f:call(frame.calln)
+				f:store(xcode)
+			end)
+			f:load(xcode)
+		end }
+		for i = 1, retc do
+			f:loadg(frame.dres[i])
+			f:store(outs[i])
+		end
+	end
 	-- The second piece of a call, after dcall's or dchain's: the function in dfn & dn args in dout, keeping retc
 	-- results, or with tail a tail call (see tailcore). dout past dn can hold stale values, the callee only reads the
 	-- params below its argc. When dinl is 1 a builtin was inlined, its results are in outs already
 	local function dcall2(retc, tail)
-		local function arg(i)
-			f:load(dout[i])
-		end
-		local function pushargs()
-			f:load(dfn)
-			f:call(tmppush)
-			for i = 1, alloc.JITNARG do
-				f:load(dn)
-				f:i32(i)
-				f:ges()
-				f:iff(function()
-					f:load(dout[i])
-					f:call(tmppush)
-				end)
-			end
-		end
 		local function slowcall(rc)
 			return function()
-				pushargs()
+				dpushargs()
 				f:load(dn)
 				f:i32(rc)
 				pcnext()
@@ -3296,8 +3359,8 @@ local function jitpieces(jm)
 		end
 		if tail then
 			f:block(function(slow)
-				tailcore(function() f:load(dn) end, arg,
-					{ arg = arg, slow = slowcall(frame.RETALL) }, slow)
+				tailcore(function() f:load(dn) end, darg,
+					{ arg = darg, slow = slowcall(frame.RETALL) }, slow)
 			end)
 			js.dead = false
 			unlazy(f)
@@ -3308,37 +3371,36 @@ local function jitpieces(jm)
 		f:block(function(done)
 			f:load(dinl)
 			f:brif(done)
-			-- the normal call: callone's fast path, else frame.calln
-			dcallcore{ retc = retc, arg = arg, keep = true, slow = function()
-				pushargs()
-				f:load(dn)
-				f:i32(retc)
-				pcnext()
-				f:i32(calltypes.norm)
-				f:call(frame.callone)
-				f:tee(xcode)
-				f:i32(-2)
-				f:eq()
-				f:iff(function()
-					f:load(dn)
-					f:i32(retc)
-					pcnext()
-					f:i32(calltypes.norm)
-					f:i32(0)
-					f:call(frame.calln)
-					f:store(xcode)
-				end)
-				f:load(xcode)
-			end }
-			for i = 1, retc do
-				f:loadg(frame.dres[i])
-				f:store(outs[i])
-			end
+			normalcall(retc)
 		end)
 		for i = 1, retc do
 			f:load(outs[i])
 			gpush()
 		end
+	end
+	-- dcall2 keeping 1 result after a first piece that inlined a builtin giving it unboxed as rep (see microbc's
+	-- inline). With dinl 1 that's pushed as an i64 or f64. Else the normal call's result is pushed, & a guard gap
+	-- checks it has that type & unboxes it, or this function leaves to eval at the next op
+	local function dcall2n(rep)
+		local sp = js.sp
+		f:block(function(done)
+			f:block(function(slow)
+				f:load(dinl)
+				f:eqz()
+				f:brif(slow)
+				f:load(outn[rep])
+				f:gap{ kind = 'push', sp = sp, rep = reps[rep] }
+				f:pop()
+				f:br(done)
+			end)
+			normalcall(1)
+			f:load(outs[1])
+			f:gap{ kind = 'push', sp = sp }
+			f:pop()
+			f:gap{ kind = 'guard', sp = sp + 1, rep = reps[rep], inner = f.scope - ctx.jitroot }
+		end)
+		js.sp = sp + 1
+		js.top = math.max(js.top, js.sp)
 	end
 	-- dcall2 for a ReturnCall when the first piece inlined a builtin that gives 1 result: with dinl 1 that's pushed
 	-- for the Return after it, else it's a tail call
@@ -3381,6 +3443,8 @@ local function jitpieces(jm)
 	end
 	dcalls2[#dcalls2+1] = slotpiece(function() dcall2(0, true) end)
 	local dcallt = slotpiece(dcalltail)
+	-- dcalls2n[rep], rep 1 for i64 & 2 for f64
+	local dcalls2n = { slotpiece(function() dcall2n('i64') end), slotpiece(function() dcall2n('f64') end) }
 	local dcalls3 = {}
 	for retc = 0, alloc.JITNRES do
 		dcalls3[retc + 1] = slotpiece(function() dcallin(retc) end)
@@ -3475,6 +3539,11 @@ local function jitpieces(jm)
 				icalls[#icalls+1] = p
 				if p and retc == 1 and bi.res then
 					p.res = reps[bi.res]
+					-- the version giving the result unboxed, for dcalls2n
+					local ngen = ngens[bix][argc]
+					if ngen then
+						p.typed = slotpiece(function() dcall(argc, bi, ngen) end)
+					end
 				end
 			end
 		end
@@ -3749,6 +3818,15 @@ local function jitpieces(jm)
 		f:load(cbase)
 		f:call(frame.typefail)
 	end)
+	-- an op took a slow path left out of its code, see frame.slowfail. The site is on the stack
+	local slowfail = snippet(function()
+		f:push(i32)
+		f:store(cbase)
+		f:load(entrystack)
+		f:load(ctx.base.r)
+		f:load(cbase)
+		f:call(frame.slowfail)
+	end)
 	local getsite = snippet(function()
 		f:load(cbase)
 		f:pop()
@@ -3799,6 +3877,7 @@ local function jitpieces(jm)
 		drets = drets,
 		dchains = dchains,
 		dcalls2 = dcalls2,
+		dcalls2n = dcalls2n,
 		nopiece = nopiece,
 		idxk = idxk,
 		dcallt = dcallt,
@@ -3836,6 +3915,7 @@ local function jitpieces(jm)
 		getsite = getsite,
 		ownfn = ownfn,
 		typefail = typefail,
+		slowfail = slowfail,
 		isint = isint,
 		isflt = isflt,
 		fnty = bytestr(fnty, 1, #fnty),

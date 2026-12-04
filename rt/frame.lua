@@ -1729,6 +1729,56 @@ local typefail = func(R.functy, R.stack, i32, i32, void, function(f, fn, st, bas
 	f:i32(-2)
 	f:call(jitfail)
 end)
+-- The op at ix - 1 in the JIT'd code of the function at base-1 in st took a slow path its code left out, & eval
+-- does the op. Mark it at ix in jitcell.calls so the code made next time has that path
+local slowfail = func(R.stack, i32, i32, void, function(f, st, base, ix)
+	local calls = f:locals(R.vals)
+	local v = f:locals(V)
+	f:load(st)
+	f:structget(alloc.stack, 'arr')
+	f:load(base)
+	f:i32(1)
+	f:sub()
+	f:arrayget(vals)
+	f:refcast(R.functy)
+	f:structget(functy, 'jit')
+	f:structget(alloc.jitcell, 'calls')
+	f:tee(calls)
+	f:refisnull()
+	f:eqz()
+	f:iff(function()
+		f:load(calls)
+		f:load(ix)
+		f:arrayget(vals)
+		f:tee(v)
+		f:refisnull()
+		f:iff(function()
+			f:load(calls)
+			f:load(ix)
+			f:i32(8)
+			f:refi31()
+			f:arrayset(vals)
+		end, function()
+			f:load(v)
+			f:reftest(M.ref(M.heap.i31))
+			f:iff(function()
+				f:load(calls)
+				f:load(ix)
+				f:load(v)
+				f:refcast(M.ref(M.heap.i31))
+				f:i31gets()
+				f:i32(8)
+				f:bor()
+				f:refi31()
+				f:arrayset(vals)
+			end)
+		end)
+	end)
+	f:load(st)
+	f:load(base)
+	f:i32(-2)
+	f:call(jitfail)
+end)
 -- A param or local the JIT'd code starting at pc reads has another type than guessed. site is its index in
 -- jitcell.calls << 6 | its bit in jitcell.lv, or -1 for a value on the stack. 1 when it's not used from there
 local badentry = func(R.stack, i32, i32, i32, i32, function(f, st, base, pc, site)
@@ -3556,6 +3606,7 @@ return {
 	sawcall = sawcall,
 	sawtype = sawtype,
 	typefail = typefail,
+	slowfail = slowfail,
 	badentry = badentry,
 	callchain = callchain,
 	callchainvarg = callchainvarg,
