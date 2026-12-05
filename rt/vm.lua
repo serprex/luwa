@@ -523,6 +523,33 @@ defMop('SetBox', function(mop, ctx)
 	end)
 end)
 local objconst = { [NIL] = lnil, [FALSE] = lfalse, [TRUE] = ltrue }
+-- The sets of types microbc's tops name, as bits: 1 int, 2 float, 4 nil, 8 false, 16 others (see jit.lua's TI & co)
+local factset = { i64 = 1, f64 = 2, ['*'] = 31, tru = 19, fal = 12, ['nil'] = 4, nonnil = 27 }
+-- What the JIT's types pass can know of object x pushed: a set of types, 0 when it's anything.
+-- Numbers as objects are 3, as 1 & 2 are for unboxed ones
+local objfacts = { [NIL] = 4, [FALSE] = 8, [TRUE] = 16 }
+local function factsof(x)
+	local m = microbc.mops
+	local t = 0
+	if type(x) ~= 'table' then
+		return 0
+	elseif x.op == m.Obj then
+		t = objfacts[x[1]] or 0
+	elseif x.op == m.Known then
+		t = factset[x[2]]
+	elseif x.op == m.Select then
+		local a, b = factsof(x[2]), factsof(x[3])
+		t = a ~= 0 and b ~= 0 and a | b or 0
+	elseif x.op == m.MakeClosure or x.out == 'str' or x.out == 'tbl' then
+		t = 16
+	elseif x.out == 'int' or x.out == 'float' then
+		t = 3
+	end
+	if t == 1 or t == 2 then
+		t = 3
+	end
+	return t == 31 and 0 or t
+end
 defEmit('Obj', function(f, mop)
 	assert(objconst[mop[1]], 'Obj: unknown constant')(f)
 end)
@@ -683,7 +710,7 @@ defEmit('Int64Flt', function(f) f:f64converts() end)
 defEmit('Push', {'obj', 'i32'}, function(f, mop, ctx, v, n)
 	local js = ctx.js
 	if js then
-		f:gap{ kind = 'push', sp = js.sp }
+		f:gap{ kind = 'push', sp = js.sp, facts = factsof(mop[1]) }
 		f:pop()
 		js.sp = js.sp + 1
 		js.top = math.max(js.top, js.sp)
@@ -757,6 +784,8 @@ defMop('Saw', function(mop, ctx)
 		f:call(frame.sawtype)
 	end)
 end)
+-- JIT only: a value known to be of a type, it's the value
+defEmit('Known', function() end)
 -- JIT only, the typed ops' mops (microbc's tops). rep is how jit.lua numbers the types: 1 i64, 2 f64
 local reps = { i64 = 1, f64 = 2 }
 defEmit('PopN', function(f, mop, ctx)
@@ -2587,10 +2616,10 @@ local function jitpieces(jm)
 			end
 		end)
 		oplen[op] = len
-		-- typed versions: the pattern packed 2 bits a type (1 int, 2 float, 3 anything),
-		-- the pops' types first (top first), then the local's at bit 6 & the const's at bit 8.
+		-- typed versions: the pattern packed 5 bits a type, the set of types it takes (see jit.lua's TI & co),
+		-- the pops' types first (top first), then the local's at bit 15 & the const's at bit 20.
 		-- They have to use the stack like the op does, so they fit in its place
-		local tys = { i64 = 1, f64 = 2, ['*'] = 3 }
+		local tys = factset
 		if tgens[op] then
 			p.vars = {}
 			p.kpops = 0
@@ -2599,11 +2628,13 @@ local function jitpieces(jm)
 				vp.need, vp.top = -js.low, js.top
 				vp.fall = not js.dead and js.sp or nil
 				vp.slots = true
-				assert(vp.need == p.need and vp.top == p.top and vp.fall == p.fall, 'typed op uses the stack unlike its op')
+				-- one may always jump where its op only sometimes does, like a test of a number
+				assert(vp.need == p.need and vp.top == p.top and (vp.fall == p.fall or not vp.fall),
+					'typed op uses the stack unlike its op')
 				-- all 5 anything to start with
-				local pat = 0x3ff
+				local pat = (1 << 25) - 1
 				local function setpat(j, t)
-					pat = pat & ~(3 << 2 * j) | assert(tys[t]) << 2 * j
+					pat = pat & ~(31 << 5 * j) | assert(tys[t]) << 5 * j
 				end
 				for j, t in ipairs(v.pat) do
 					setpat(j - 1, t)
