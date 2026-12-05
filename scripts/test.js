@@ -77,6 +77,73 @@ const cases = [
 		if v == 'a' then e = e + 1 else s = s + v * 2 end
 	end
 	return s .. ' ' .. e`, "389936.0 1"],
+	// tests of ints & floats, which are never nil or false
+	[`local N = 60000
+	local s, n = 0, 0
+	for i = 1, N do
+		local c = i % 3 == 0
+		local a = c and 1 or 2
+		local b = c and 1.5 or 2
+		local d = c and 1 or nil
+		s = s + a * 2 + b
+		if d then n = n + d end
+	end
+	return s .. ' ' .. n`, "310000.0 20000"],
+	[`local N = 60000
+	local t = { 5, 6, 7 }
+	local function g(n) n = n or 0 return n + 1 end
+	local s, m, z = 0, 0, 0
+	for i = 1, N do
+		local k = i % 3 + 1
+		if i == N - 5 then k = 9 end
+		s = s + (t[k] or 0) + 1
+		m = m + g(i < N - 10 and i % 4 or nil)
+		local x, y = i % 5, i * 0.5
+		if not x then z = z + 1 end
+		if x == nil then z = z + 10 end
+		if not y or y == nil then z = z + 100 end
+		if x then z = z + 1000 end
+	end
+	return s .. ' ' .. m .. ' ' .. z`, "419994 149983 60000000"],
+	// tests of values known to be truthy, falsy or nil without being numbers
+	[`local N = 60000
+	local s, z = 0, 0
+	local t = {}
+	local function g(n) if n == nil then return 1 end return n end
+	for i = 1, N do
+		local c = i % 3 == 0
+		local a = c and 'x' or t
+		local b = c and nil or false
+		if a then s = s + 1 end
+		if not a then z = z + 1 end
+		if b then z = z + 10 end
+		if not b then s = s + 2 end
+		if a == nil then z = z + 100 end
+		local e = a or 7
+		local f = b or 'y'
+		if e ~= t and e ~= 'x' then z = z + 1000 end
+		if f ~= 'y' then z = z + 10000 end
+		s = s + g() + g(i < 5 and 3 or nil)
+	end
+	return s .. ' ' .. z`, "300008 0"],
+	// a function inlined into one that's inlined, whose result comes back from eval after leaving the inlined code
+	[`local P = {}
+	P.__index = P
+	function P:bump() self.n = self.n + 1 end
+	function P:rc(ch)
+		if self.current ~= ch then
+			return false
+		end
+		self:bump()
+		return true
+	end
+	local n = 0
+	local p = setmetatable({ current = 'a', n = 0 }, P)
+	for k = 1, 3000 do
+		p.current = k % 2 == 0 and 'a' or 'b'
+		if not p:rc('a') then n = n + 1 end
+	end
+	return n .. ' ' .. p.n`, "1500 1500"],
 	// functions the JIT inlines, & now & then something that makes it leave the inlined code
 	[`local N = 60000
 	local function odd(i) return i > N - 300 and i % 7 == 0 end

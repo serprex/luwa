@@ -156,6 +156,11 @@ local Str = mkMop('Str', {
 	arg = {'atom'},
 	out = 'str',
 })
+-- An object the JIT knows is one of a type in microbc's tops, see Push in vm.lua
+local Known = mkMop('Known', {
+	arg = {'obj', 'atom'},
+	out = 'obj',
+})
 -- Treat an object as a narrower type without checking.
 -- Only for values known by construction, Typeck is the checked way
 local As = mkMop('As', function(args)
@@ -904,7 +909,9 @@ end
 -- Typed versions of ops, for the JIT when it knows the types of what an op reads (see jit.lua).
 -- tops[code] is a list of { pat, blk }. pat lists the types of the values the op pops, top first,
 -- with pat.l the type of the local or param in arg 0 & pat.c of the const in arg 0.
--- A type is 'i64' (an int), 'f64' (a float) or '*' (anything). These versions have no type checks
+-- A type is 'i64' (an int), 'f64' (a float), '*' (anything), or one of these kept as an object:
+-- 'tru' (not nil or false), 'fal' (nil or false), 'nil', 'nonnil'. These versions have no type checks.
+-- A version for objects comes after the i64 & f64 ones, as the first that fits is used
 local tops = {}
 local function top(code, pat, fn)
 	local blk, err = mkblock(fn)
@@ -914,6 +921,7 @@ local function top(code, pat, fn)
 	list[#list+1] = { pat = pat, blk = blk }
 end
 local I, F = 'i64', 'f64'
+local Tru, Fal, Nil1, NonNil = 'tru', 'fal', 'nil', 'nonnil'
 -- int & float pairs, as x's type & y's type
 local numpairs = { {I, I}, {F, F}, {I, F}, {F, I} }
 
@@ -983,6 +991,10 @@ for _, t in ipairs{ I, F } do
 	top(bc.LoadParam, { l = t }, function(b) b:PushN(b:LoadParamN(Arg(0), t)) end)
 	top(bc.StoreParam, { t }, function(b) b:StoreParamN(Arg(0), b:PopN(t)) end)
 	top(bc.LoadConst, { c = t }, function(b) b:PushN(ConstN(0, t)) end)
+	-- a string
+	if t == F then
+		top(bc.LoadConst, { c = Tru }, function(b) b:Push(Known(LoadConst(Arg(0)), Tru)) end)
+	end
 	top(bc.Pop, { t }, function(b) b:PopN(t) end)
 end
 op(bc.Syscall, function(b) b:Syscall() end)
@@ -1002,6 +1014,39 @@ op(bc.JifNotOrPop, function(b)
 	b:If(Truthy(b:Peek()),
 		function(b) b:Pop() end,
 		function(b) b:SetPc(Arg(0)) end)
+end)
+-- These tests of a value known to be truthy (an int, a float or another truthy one) or falsy always go the same way
+local function popty(b, t)
+	if t == I or t == F then
+		return b:PopN(t)
+	end
+	return b:Pop()
+end
+for _, t in ipairs{ I, F, Tru } do
+	top(bc.Jif, { t }, function(b)
+		popty(b, t)
+		b:SetPc(Arg(0))
+	end)
+	top(bc.JifNot, { t }, function(b) popty(b, t) end)
+	top(bc.JifOrPop, { t }, function(b)
+		if t == Tru then
+			b:Peek()
+		else
+			b:PushN(b:PopN(t))
+		end
+		b:SetPc(Arg(0))
+	end)
+	top(bc.JifNotOrPop, { t }, function(b) popty(b, t) end)
+end
+top(bc.Jif, { Fal }, function(b) b:Pop() end)
+top(bc.JifNot, { Fal }, function(b)
+	b:Pop()
+	b:SetPc(Arg(0))
+end)
+top(bc.JifOrPop, { Fal }, function(b) b:Pop() end)
+top(bc.JifNotOrPop, { Fal }, function(b)
+	b:Peek()
+	b:SetPc(Arg(0))
 end)
 op(bc.LoadFunc, function(b) b:Push(b:MakeClosure(LoadConst(Arg(1)), Arg(0))) end)
 op(bc.LoadVarg, function(b) b:VargPushN(Arg(0)) end)
@@ -1171,6 +1216,36 @@ end)
 op(bc.JifNotNil, function(b)
 	b:IfNot(IsNull(b:Pop()), function(b) b:SetPc(Arg(0)) end)
 end)
+for _, t in ipairs{ I, F, Tru } do
+	top(bc.Not, { t }, function(b)
+		popty(b, t)
+		b:Push(False())
+	end)
+end
+top(bc.Not, { Fal }, function(b)
+	b:Pop()
+	b:Push(True())
+end)
+for _, t in ipairs{ I, F, NonNil } do
+	top(bc.IsNil, { t }, function(b)
+		popty(b, t)
+		b:Push(False())
+	end)
+	top(bc.JifNil, { t }, function(b) popty(b, t) end)
+	top(bc.JifNotNil, { t }, function(b)
+		popty(b, t)
+		b:SetPc(Arg(0))
+	end)
+end
+top(bc.IsNil, { Nil1 }, function(b)
+	b:Pop()
+	b:Push(True())
+end)
+top(bc.JifNil, { Nil1 }, function(b)
+	b:Pop()
+	b:SetPc(Arg(0))
+end)
+top(bc.JifNotNil, { Nil1 }, function(b) b:Pop() end)
 
 -- int x cmp float y, & float x cmp int y as y flipped cmp x. As floats, big ints would round
 local function mixcmp(ord, x, y, xint)
