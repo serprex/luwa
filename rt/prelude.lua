@@ -3371,18 +3371,7 @@ function debug.traceback(co, msg, level)
 	return table_concat(out)
 end
 
--- A function from load is a wrapper around the chunk, with env as upvalue 1 & the chunk as 2.
--- Gives the chunk, or nil when f isn't such a wrapper
 local upval <const> = _luwa.upval
-local chunkof <const> = function(f)
-	if fn_info(f) == nil then
-		local c = upval(f, 2)
-		local info = _type(c) == 'function' and fn_info(c)
-		if info and info.what == 'main' then
-			return c
-		end
-	end
-end
 function debug.getinfo(co, f, what)
 	if _type(co) ~= 'thread' then
 		co, f, what = nil, co, f
@@ -3406,8 +3395,7 @@ function debug.getinfo(co, f, what)
 	else
 		_error("bad argument #" .. argn .. " to 'getinfo' (function or level expected)")
 	end
-	-- a function from load describes its chunk
-	local info = fn_info(chunkof(fn) or fn)
+	local info = fn_info(fn)
 	local t = {}
 	if string_find(what, 'S', 1, true) then
 		if info then
@@ -3553,7 +3541,7 @@ function debug.getlocal(...)
 	n = tointeger(n)
 	if _type(level) == 'function' then
 		-- the nth param's name
-		local info = fn_info(chunkof(level) or level)
+		local info = fn_info(level)
 		local v = info and info.locvars and info.locvars[n]
 		if v and v[2] and v[4] == 0 then
 			return v[1]
@@ -3697,19 +3685,10 @@ local compileerror <const> = function(chunk, src, code, line, s, e, tok, n, n2, 
 	return chunk .. ':' .. line .. ': ' .. msg
 end
 
--- A function from load: the main chunk fn with env as its _ENV
 local fn_set_frees <const>, vec_new <const> = _luwa.fn_set_frees, _luwa.vec_new
-local wrapchunk <const> = function(fn, env)
-	fn_set_frees(fn, vec_new(env))
-	-- env is used first, so it's this wrapper's upvalue 1 & debug.getupvalue sees it as _ENV
-	return function(...)
-		local e = env
-		return fn(e, ...)
-	end
-end
 
--- Binary chunks from string.dump: C Lua's header, a byte that's 1 for a main chunk,
--- the upvalue count, then the function as a value. A value is a tag byte & its data.
+-- Binary chunks from string.dump: C Lua's header, the upvalue count, then the function as a value.
+-- A value is a tag byte & its data.
 -- A string, table or function gets a number when first written, a ref (tag 6) to that number repeats it.
 -- Counts, lengths & refs are varints: 7 bits a byte, low first, the top bit set on all but the last
 local string_pack <const> = string.pack
@@ -3816,20 +3795,18 @@ function string.dump(f, strip)
 	if _type(f) ~= 'function' then
 		_error("bad argument #1 to 'dump' (function expected, got " .. (f == nil and 'no value' or _type(f)) .. ")")
 	end
-	local main = chunkof(f)
-	local fn = main or f
-	if _type(fn_info(fn)) ~= 'table' then
+	if _type(fn_info(f)) ~= 'table' then
 		_error('unable to dump given function')
 	end
-	local _, _, _, _, _, nfree = fn_get(fn, 0)
-	local st = { out = { dumphead, main and '\1' or '\0', varint(nfree) }, seen = {}, n = 0, strip = strip }
-	dumpval(st, fn)
+	local _, _, _, _, _, nfree = fn_get(f, 0)
+	local st = { out = { dumphead, varint(nfree) }, seen = {}, n = 0, strip = strip }
+	dumpval(st, f)
 	return table_concat(st.out)
 end
 
 -- Raised when a binary chunk ends early
 local truncated <const> = {}
--- The function in binary chunk s, whether it's a main chunk & its upvalue count
+-- The function in binary chunk s & its upvalue count
 local undump <const> = function(s)
 	local pos, refs <const> = #dumphead + 1, {}
 	local need <const> = function(n)
@@ -3921,16 +3898,15 @@ local undump <const> = function(s)
 		end
 		_error('bad tag')
 	end
-	local main = u8() == 1
 	local nfree = uvar()
 	local fn = val()
 	if _type(fn) ~= 'function' or pos ~= #s + 1 then
 		_error('bad chunk')
 	end
-	return fn, main, nfree
+	return fn, nfree
 end
--- load of binary chunk s. Its first upvalue is env, or _ENV when load got no env
-local loadbinary <const> = function(s, name, env, hasenv)
+-- load of binary chunk s. Its first upvalue is env
+local loadbinary <const> = function(s, name, env)
 	local short = chunkid(name)
 	if string_sub(s, 1, #dumphead) ~= dumphead then
 		if #s < #dumphead and string_sub(dumphead, 1, #s) == s then
@@ -3938,15 +3914,9 @@ local loadbinary <const> = function(s, name, env, hasenv)
 		end
 		return nil, short .. ': bad binary format (bad header)'
 	end
-	local ok, fn, main, nfree = _pcall(undump, s)
+	local ok, fn, nfree = _pcall(undump, s)
 	if not ok then
 		return nil, short .. ': bad binary format (' .. (fn == truncated and 'truncated chunk' or 'bad chunk') .. ')'
-	end
-	if not hasenv then
-		env = _ENV
-	end
-	if main then
-		return wrapchunk(fn, env)
 	end
 	fn_set_frees(fn, nfree)
 	if nfree > 0 then
@@ -3955,7 +3925,7 @@ local loadbinary <const> = function(s, name, env, hasenv)
 	return fn
 end
 
-local _load <const> = function(src, name, mode, env, hasenv)
+local _load <const> = function(src, name, mode, env)
 	if name == nil then
 		name = _type(src) == 'string' and src or '=(load)'
 	elseif _type(name) == 'number' then
@@ -3984,20 +3954,25 @@ local _load <const> = function(src, name, mode, env, hasenv)
 		return nil, 'attempt to load a ' .. (binary and 'binary' or 'text') .. " chunk (mode is '" .. mode .. "')"
 	end
 	if binary then
-		return loadbinary(src, name, env, hasenv)
+		return loadbinary(src, name, env)
 	end
 	local short = chunkid(name)
 	local fn, code, line, s, e, tok, n, n2, arg, arg2 = _luwa.compile(src, name, short, tbcpush, tbcclose, vargunpack)
 	if not fn then
 		return nil, compileerror(short, src, code, line, s, e, tok, n, n2, arg, arg2)
 	end
-	-- compiled chunks take _ENV as their first param, like the prelude does
-	-- TODO make _ENV the chunk's first free instead, saving this extra call
-	return wrapchunk(fn, env or _ENV)
+	-- _ENV is the chunk's upvalue 1
+	fn_set_frees(fn, 1)
+	upval(fn, 1, 1, env)
+	return fn
 end
--- hasenv tells load(s, name, mode, nil) from load(s, name, mode)
+-- load(s, name, mode, nil) gives nil as env, load(s, name, mode) gives _ENV
 function load(src, name, mode, ...)
-	return _load(src, name, mode, (...), _select('#', ...) > 0)
+	local env = ...
+	if _select('#', ...) == 0 then
+		env = _ENV
+	end
+	return _load(src, name, mode, env)
 end
 local _loadfile <const> = function(fname, mode, env)
 	local file, err
@@ -4023,7 +3998,7 @@ local _loadfile <const> = function(fname, mode, env)
 			src = '--' .. src
 		end
 	end
-	return _load(src, fname and '@' .. fname or '=stdin', mode, env, env ~= nil)
+	return _load(src, fname and '@' .. fname or '=stdin', mode, env == nil and _ENV or env)
 end
 loadfile = _loadfile
 function dofile(fname)
@@ -4203,11 +4178,7 @@ local upname <const> = function(fname, f, n)
 	if i < 1 or i > 0x7fffffff then
 		return nil
 	end
-	local c = chunkof(f)
 	local info = fn_info(f)
-	if c or info and info.what == 'main' then
-		return i == 1 and '_ENV' or nil, i
-	end
 	if not upvalid(f, i) then
 		return nil
 	end
@@ -4258,7 +4229,7 @@ do
 	registry._HOOKKEY = hooks
 	-- where each coro's last line check was: { frame count, pc, function }
 	local hookpos <const> = debug_setmetatable({}, { __mode = 'k' })
-	-- Helpers that compiled code & runtime errors call, & load's wrapper: calls C Lua doesn't make, so no events
+	-- Helpers that compiled code & runtime errors call: calls C Lua doesn't make, so no events
 	local hidden <const> = { [tbcpush] = true, [tbcclose] = true, [tbcunwind] = true, [rterror] = true,
 		[callerror] = true, [argerror] = true, [idxerror] = true, [vargunpack] = true }
 	-- Line of the op at pc, -1 if unknown
@@ -4274,7 +4245,7 @@ do
 			local info = fn_info(fn)
 			-- Builtins & prelude functions stand in for C functions: their calls & returns show when Lua code called them
 			local shown = info
-			if not info and not hidden[fn] and not chunkof(fn) then
+			if not info and not hidden[fn] then
 				-- the caller is under frames of outer calls in a call chain that haven't started
 				local k, above = 3, ty
 				while true do
@@ -4421,7 +4392,7 @@ function debug.debug()
 		if line == nil or line == 'cont' then
 			return
 		end
-		local f, err = _load(line)
+		local f, err = _load(line, nil, nil, _ENV)
 		if f then
 			local ok, msg = _pcall(f)
 			if not ok then
