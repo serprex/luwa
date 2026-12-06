@@ -129,7 +129,7 @@ const table = (title, m, n) => {
 	}
 };
 console.log(`${name}: ${wall.toFixed(2)}s wall, ${ms(total)}ms sampled`);
-// LUWA_JITTIME's lines: functions & bytes compiled, compile time, functions the JIT can't handle
+// LUWA_JITTIME's lines: functions & bytes compiled, compile time, functions the JIT can't handle, ones compiled again
 for (const l of res.stderr.split("\n")) if (l.startsWith("jit: ")) console.log(`\n${l}`);
 table("kind", bykind, 10);
 table("self", byself, top);

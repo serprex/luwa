@@ -2480,7 +2480,6 @@ local lexnext = func(function(f)
 							f:iff(i32, function()
 								f:i32(tokens._sl)
 							end, function(lsvalif)
-								-- TODO nested strings, omit opening character being newline
 								f:i32(0)
 								f:store(tlen)
 								f:load(i)

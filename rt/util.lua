@@ -4,8 +4,7 @@ local func = M.func
 local alloc = require 'alloc'
 local types, typeof, int, float = alloc.types, alloc.typeof, alloc.int, alloc.float
 
--- x if it's a number, else nil
--- TODO strings that look like numbers
+-- x if it's a number, else nil. Builtins raise on nil, & argerror converts number strings
 local tonum = func(V, V, function(f, x)
 	f:load(x)
 	f:call(typeof)

@@ -152,7 +152,7 @@ end
 local argtype <const> = function(v, n, argc)
 	return argtypename(v, n > argc)
 end
-local argexpect <const> = { s = 'string', i = 'number', n = 'number', t = 'table', T = 'table or string', m = 'nil or table' }
+local argexpect <const> = { s = 'string', i = 'number', n = 'number', t = 'table', T = 'table or string', m = 'nil or table', f = 'function' }
 -- v as arg letter c wants it, or nil & what's wrong. none is when there's no such arg
 local function argconv(c, opt, v, none)
 	if none and c == 'v' and not opt then
@@ -188,6 +188,10 @@ local function argconv(c, opt, v, none)
 				return y
 			end
 			return nil, 'number has no integer representation'
+		end
+	elseif c == 'f' then
+		if ty == 'function' then
+			return v
 		end
 	elseif ty == 'table' or c == 'T' and ty == 'string' then
 		return v
@@ -2961,7 +2965,11 @@ local wrapret <const> = function(c, ok, ...)
 	local _, e = tbccloseall(c, (...))
 	return rawerror(e)
 end
-function coroutine.wrap(f)
+function coroutine.wrap(...)
+	local f <const> = ...
+	if _type(f) ~= 'function' then
+		argerr(1, 'wrap', 'function expected, got ' .. argtypename(f, _select('#', ...) == 0))
+	end
 	local c <const> = co_create(f)
 	return function(...)
 		return wrapret(c, co_resume(c, ...))
@@ -3177,13 +3185,14 @@ end
 
 -- The args the wasm builtins that call argerror take, one letter each: s string (a number turns into one),
 -- i integer (a number string turns into a number, a float with an integer value into an integer),
--- n number (a number string turns into a float), t table, T table or string, m nil or table, v anything but no arg,
+-- n number (a number string turns into a float), t table, T table or string, m nil or table, f function, v anything but no arg,
 -- b integer in 0..255. ? after a letter lets that arg be nil, * after the last one makes it every arg from there on.
 -- Args past the letters stay as they are
 local argspecs <const> = {
 	[_rawget] = 't', [rawset] = 't', [rawlen] = 'T', [_next] = 't', [_select] = 'i',
 	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?', [string_char] = 'b*',
 	[_setmetatable] = 'tm', [_assert] = 'v', [debug_setmetatable] = 'vm', [math.log] = 'nn?', [math.atan] = 'nn?', [_type] = 'v',
+	[_pcall] = 'v', [co_create] = 'f',
 }
 for _, k in _next, { 'abs', 'ceil', 'floor', 'sqrt', 'sin', 'cos', 'tan', 'asin', 'acos', 'exp' } do
 	argspecs[math[k]] = 'n'

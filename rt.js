@@ -78,10 +78,16 @@ class JIT {
 			JIT.time.bytes += len;
 		}
 		for (let i = 0; i < fns.length; i++) if (ok[i]) m.jitset(fns[i], inst.exports['f' + i]);
-		if (JIT.time) for (let i = 0; i < fns.length; i++) if (!ok[i]) JIT.time.no.push(this.names ? this.names.of(fns[i]) : '?');
+		if (JIT.time) for (let i = 0; i < fns.length; i++) {
+			const name = this.names ? this.names.of(fns[i]) : '?';
+			if (!ok[i]) JIT.time.no.push(name);
+			JIT.time.seen.set(name, (JIT.time.seen.get(name) || 0) + 1);
+		}
 	}
-	// LUWA_JITTIME=1 prints how long joining & compiling took, & the functions the JIT can't handle
-	static time = isnode && process.env.LUWA_JITTIME ? { join: 0, compile: 0, fns: 0, bytes: 0, no: [] } : null;
+	// LUWA_JITTIME=1 prints how long joining & compiling took, the functions the JIT can't handle,
+	// & the ones compiled more than once: their code was dropped after wrong guesses, or the same source was loaded again
+	static time = isnode && process.env.LUWA_JITTIME ?
+		{ join: 0, compile: 0, fns: 0, bytes: 0, no: [], seen: new Map() } : null;
 	// LUWA_JITNAMES=1, or running under node's --cpu-prof or --prof, gives JIT modules a name section,
 	// so profiles show each JIT'd function as source:line & the rt funcs copied into the module by name
 	static names = isnode && !!(process.env.LUWA_JITNAMES || process.env.LUWA_JITTIME ||
@@ -91,6 +97,8 @@ if (JIT.time) process.on('exit', () => {
 	const t = JIT.time;
 	console.error(`jit: ${t.fns} fns, ${t.bytes} bytes, join ${t.join.toFixed(2)}ms, compile ${t.compile.toFixed(2)}ms`);
 	if (t.no.length) console.error(`jit: can't handle ${t.no.length}: ${t.no.join(' ')}`);
+	const again = [...t.seen].filter(e => e[1] > 1).sort((a, b) => b[1] - a[1]);
+	if (again.length) console.error(`jit: compiled again ${again.length}: ${again.map(e => `${e[0]} x${e[1]}`).join(' ')}`);
 });
 
 // Names for JIT modules. mkrt puts the copied rt funcs' names in rt.wasm's luwa.jitnames section
