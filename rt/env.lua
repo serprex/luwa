@@ -5,38 +5,13 @@ local alloc = require 'alloc'
 local R, coro, newtbl, newcoro = alloc.R, alloc.coro, alloc.newtbl, alloc.newcoro
 
 local stack = require 'stack'
-local nthtmp, tmppush, tmppop = stack.nthtmp, stack.tmppush, stack.tmppop
+local tmppush = stack.tmppush
 
 local _table = require '_table'
 local tblset = _table.tblset
 
 local vm = require 'vm'
 local rt = require 'rt'
-local frame = require 'frame'
-
--- t[k] = v, t is param n of the prelude: 0 is _ENV, 1 is _luwa
-local function addkv(n)
-	return func(V, V, void, function(f, k, v)
-		f:i32(n)
-		f:call(frame.param)
-		f:refcast(R.tbl)
-		f:load(k)
-		f:load(v)
-		f:call(tblset)
-	end)
-end
-local addkv2env = addkv(0)
-local addkv2luwa = addkv(1)
-
--- top of stack[k] = v
-local addkv2top = func(V, V, void, function(f, k, v)
-	f:i32(1)
-	f:call(nthtmp)
-	f:refcast(R.tbl)
-	f:load(k)
-	f:load(v)
-	f:call(tblset)
-end)
 
 -- Make the main coro & the static objects
 local genesis = func(function(f)
@@ -87,48 +62,45 @@ end)
 
 -- Sets up the prelude to run, returns _ENV. eval then runs the prelude
 local initPrelude = func(R.tbl, function(f)
-	local function addfun(fn, ...)
+	local env, luwa, mod = f:locals(R.tbl, 3)
+	-- t[k] = v for each pair k, v of globals
+	local function addfun(t, ...)
 		for i=1,select('#', ...),2 do
 			local k, v = select(i, ...)
+			f:load(t)
 			f:loadg(k)
 			f:loadg(v)
-			f:call(fn)
+			f:call(tblset)
 		end
 	end
 
 	local function addmod(name, ...)
-		if select('#', ...) == 0 then
-			f:loadg(name)
-			f:call(newtbl)
-			f:call(addkv2env)
-		else
-			f:call(newtbl)
-			f:call(tmppush)
-			for i=1,select('#', ...),2 do
-				local k, v = select(i, ...)
-				f:loadg(k)
-				f:loadg(v)
-				f:call(addkv2top)
-			end
-			f:loadg(name)
-			f:i32(1)
-			f:call(nthtmp)
-			f:call(addkv2env)
-			f:call(tmppop)
-			f:drop()
-		end
+		f:call(newtbl)
+		f:store(mod)
+		addfun(mod, ...)
+		f:load(env)
+		f:loadg(name)
+		f:load(mod)
+		f:call(tblset)
 	end
 
 	f:call(newtbl)
-	f:call(tmppush)
+	f:store(env)
+	-- _ENV is the prelude's upvalue 1, in a box like any captured local
+	f:loadg(GF.prelude0)
+	f:load(env)
+	f:call(alloc.newbox)
+	f:arraynewfixed(alloc.vals, 1)
+	f:structset(alloc.functy, 'frees')
 
+	-- _luwa is the prelude's ...
 	f:call(newtbl)
+	f:tee(luwa)
 	f:call(tmppush)
-
 	f:loadg(GF.prelude0)
 	f:call(vm.init)
 
-	addfun(addkv2env,
+	addfun(env,
 		GS.error, GF.error,
 		GS.next, GF.next,
 		GS.pcall, GF.pcall,
@@ -142,7 +114,7 @@ local initPrelude = func(R.tbl, function(f)
 		GS.assert, GF.assert,
 		GS.setmetatable, GF.setmetatable,
 		GS._VERSION, GS[rt.Version])
-	addfun(addkv2luwa,
+	addfun(luwa,
 		GS.lexgen, GF._lex,
 		GS.compile, GF._compile,
 		GS.fn_new, GF._fn_new,
@@ -226,13 +198,7 @@ local initPrelude = func(R.tbl, function(f)
 		GS.unpack, GF.table_unpack)
 	addmod(GS.utf8)
 
-	f:i32(0)
-	f:call(frame.param)
-	f:refcast(R.tbl)
-	f:i32(0)
-	f:call(frame.param)
-	f:refcast(R.tbl)
-	f:storeg(frame.genv)
+	f:load(env)
 end)
 
 return {

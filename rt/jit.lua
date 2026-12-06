@@ -756,8 +756,7 @@ end)
 
 -- Guesses of what's in slots when the function is compiled, so calls of builtins can be inlined (see body).
 -- kv[i] is slot i's guess, or null. Updates kv for op k at at, which starts with dk slots in use & pops need:
--- what it pushes is a guess when it's an upvalue, a const, or a string field of a guessed table, or of the
--- prelude's _ENV when the table isn't guessed (globals of the main chunk, whose _ENV is a param), or else
+-- what it pushes is a guess when it's an upvalue, a const, or a string field of a guessed table, or else
 -- of the string table (methods of strings).
 -- A local set by one op only keeps the guess stored in it, in lkv: nst counts the ops setting each local
 -- (as lu indices, params first: P is how many params)
@@ -930,11 +929,7 @@ local guess = func(R.functy, R.bytes, i32, R.vals, i32, i32, R.i32s, R.vals, i32
 			f:arrayget(vals)
 			f:tee(t)
 			f:refisnull()
-			f:tee(i)
-			f:iff(function()
-				f:loadg(frame.genv)
-				f:store(t)
-			end)
+			f:store(i)
 			-- a guessed string's fields are its methods
 			f:load(t)
 			f:call(alloc.typeof)
@@ -966,7 +961,7 @@ local guess = func(R.functy, R.bytes, i32, R.vals, i32, i32, R.i32s, R.vals, i32
 				f:refnull(M.heap.eq)
 			end)
 			f:store(v)
-			-- not in _ENV: maybe a string method, s:byte(i), from the string metatable's __index
+			-- no table guessed: maybe a string method, s:byte(i), from the string metatable's __index
 			f:load(v)
 			f:refisnull()
 			f:load(i)

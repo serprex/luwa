@@ -2109,8 +2109,6 @@ local jitfuel = M.global(i32, true)
 -- how deep jitdepth goes, deeper goes through eval
 local JITDEPTH = 200
 local setlocals = M.global(i32, true)
--- The prelude's _ENV, for jit.lua's guesses of which function a call calls
-local genv = M.global(R.tbl, true)
 -- A direct call's results (vm.jitpieces' dcall), nil past the ones returned, & how many were returned
 local dres = {}
 for i = 1, alloc.JITNRES do
@@ -3621,7 +3619,6 @@ return {
 	coroback = coroback,
 	throw = throw,
 	errfn = errfn,
-	genv = genv,
 	callerrfn = callerrfn,
 	tbcfn = tbcfn,
 	argfn = argfn,
