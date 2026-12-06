@@ -12,11 +12,25 @@ local frame = require 'frame'
 local _table = require '_table'
 local param, vargc, getf, setf = frame.param, frame.vargc, frame.getf, frame.setf
 
--- create(fn): a new suspended coro. fn waits in slot 0 of its stack until the first resume
--- TODO error when fn isn't a function
+-- create(fn): a new suspended coro. fn waits in slot 0 of its stack until the first resume.
+-- fn is a vararg so argerror can tell no arg from nil. When it isn't a function, see frame.raise
 local coro_create = func(function(f)
 	local co = f:locals(R.coro)
 	local st = f:locals(R.stack)
+	f:call(vargc)
+	f:eqz()
+	f:iff(i32, function()
+		f:i32(1)
+	end, function()
+		f:i32(0)
+		f:call(frame.varg)
+		f:call(typeof)
+		f:i32(types.functy)
+		f:ne()
+	end)
+	f:iff(function()
+		frame.raise(f)
+	end)
 	f:call(alloc.newcoro)
 	f:tee(co)
 	f:i32(16)
@@ -31,7 +45,7 @@ local coro_create = func(function(f)
 	f:structget(alloc.stack, 'arr')
 	f:i32(0)
 	f:i32(0)
-	f:call(param)
+	f:call(frame.varg)
 	f:arrayset(vals)
 	f:load(st)
 	f:i32(1)
