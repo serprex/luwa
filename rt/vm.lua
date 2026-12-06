@@ -1789,7 +1789,7 @@ defMop('Syscall', function(mop, ctx)
 			string_char = { err = std.string_char },
 			coro_status = stdcoro.coro_status,
 			coro_running = stdcoro.coro_running,
-			coro_create = stdcoro.coro_create,
+			coro_create = { err = stdcoro.coro_create },
 			coro_resume = { sw = stdcoro.coro_resume },
 			coro_yield = { sw = stdcoro.coro_yield },
 			assert = { err = std.assert },

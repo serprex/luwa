@@ -52,8 +52,8 @@ local function strparam(f, i)
 	f:refcast(R.str)
 end
 
--- error(msg): unwind to the nearest pcall, see frame.throw. Returns the pc to run next
--- TODO level, & adding the position to string messages
+-- error(msg): unwind to the nearest pcall, see frame.throw. Returns the pc to run next.
+-- The prelude's error wraps this, adding the position for level
 local std_error = func(i32, i32, function(f, nextpc)
 	-- error() or error(nil) raises this string, like Lua 5.5
 	loadparam(f, 0)
@@ -115,24 +115,31 @@ end
 
 -- pcall(fn, ...): push true, fn & the args, then call fn in a prot frame.
 -- fn's results land after the true, & pcall's Return at nextpc gives them back.
--- On an error frame.throw finds the prot frame & turns the true into false
--- TODO a non-function fn traps in setupframe
+-- On an error frame.throw finds the prot frame & turns the true into false.
+-- fn is a vararg so no arg goes to frame.badargs, which raises 'value expected'
 local std_pcall = func(i32, i32, function(f, nextpc)
 	local n = f:locals(i32)
+	f:call(vargc)
+	f:eqz()
+	f:iff(function()
+		f:call(frame.badargs)
+		f:ret()
+	end)
 	f:i32(stack.df.pc)
 	f:load(nextpc)
 	f:call(stack.fset)
 	pcallck(f, nextpc)
 	alloc.ltrue(f)
 	f:call(tmppush)
-	loadparam(f, 0)
-	f:call(tmppush)
+	-- pushes fn & its args, n counts fn
 	f:call(frame.pushvarg)
 	f:store(n)
 	f:i32(frame.calltypes.prot)
 	f:call(stacklen)
 	f:load(n)
 	f:sub()
+	f:i32(1)
+	f:add()
 	f:i32(frame.RETALL)
 	f:call(frame.pushframe)
 	f:call(frame.setupframe)
