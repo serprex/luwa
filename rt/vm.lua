@@ -1426,7 +1426,27 @@ local function switchframe(f, ctx, scopes, keep)
 	if ctx.jit then
 		-- back to eval, which reads the frame again
 		f:i32(0)
-		if keep then
+		if keep == 'tail' then
+			-- a tail call of one function not from load keeps this frame under the callee's (frame.tailcall),
+			-- so leave as a call does & carry on at the Return after it
+			f:gap{ kind = 'arg', 4 }
+			f:push(i32)
+			f:i32(1)
+			f:eq()
+			f:loadg(gframes)
+			f:structget(alloc.frames, 'len')
+			f:load(ctx.myat)
+			f:i32(df.sizeof)
+			f:add()
+			f:gtu()
+			f:band()
+			f:iff(function()
+				f:i32(0)
+				f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
+				f:unreach()
+			end)
+			f:ret()
+		elseif keep then
 			f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
 		else
 			f:ret()
@@ -1595,7 +1615,7 @@ defMop('CallChain', function(mop, ctx)
 			end
 			chain()
 		end
-		switchframe(f, ctx, scopes, not mop[3])
+		switchframe(f, ctx, scopes, mop[3] and 'tail' or true)
 	end)
 end)
 defMop('Ret', function(mop, ctx)
@@ -2670,11 +2690,11 @@ local function jitpieces(jm)
 		f:ges()
 		f:iff(function()
 			f:load(dargs)
-			f:i32(3)
+			f:i32(alloc.JITDSH)
 			f:shru()
 			f:store(myat)
 			f:load(dargs)
-			f:i32(7)
+			f:i32((1 << alloc.JITDSH) - 1)
 			f:band()
 			f:store(dargs)
 		end, function()
@@ -2857,7 +2877,7 @@ local function jitpieces(jm)
 	-- The callee's frame is lazy: its record & its function at base-1 are written past the ends of the frames
 	-- & the Lua stack, & their lengths stay as they are. Only when the callee uses the Lua stack or the frames does
 	-- it count itself in them (unlazy), & with it the lazy frames under it, so a call that doesn't costs no more.
-	-- dargs passes the callee its frame index & argc, at * 8 + argc.
+	-- dargs passes the callee its frame index & argc, at << alloc.JITDSH | argc.
 	-- 4 back means it returned with the results in frame.dres, they go into slots & this function carries on.
 	-- Anything else means the callee left its JIT'd code, so this one leaves too (exit), writing back its
 	-- locals then. If it can't call directly it pushes the function & args & makes a normal call.
@@ -2936,9 +2956,19 @@ local function jitpieces(jm)
 				f:i32(1)
 				f:add()
 				f:tee(dpc)
+				-- its locals start past its params, or past the args when there are more & it takes varargs
 				f:load(dpc)
+				argc()
 				f:load(cfn)
 				f:structget(functy, 'paramc')
+				f:load(cfn)
+				f:structget(functy, 'isdotdotdot', false)
+				argc()
+				f:load(cfn)
+				f:structget(functy, 'paramc')
+				f:gtu()
+				f:band()
+				f:select()
 				f:add()
 				f:i32(0)
 				f:load(cfn)
@@ -2949,13 +2979,13 @@ local function jitpieces(jm)
 				f:structget(functy, 'frees')
 				-- the callee's frame index & argc, see dsetup & the prologue: myat + sizeof, or past f's frame in a chain
 				f:load(myat)
-				f:i32(3)
+				f:i32(alloc.JITDSH)
 				f:shl()
 				if o.argc then
-					f:i32(df.sizeof * 8 * (o.chain == 'call' and 2 or 1) + o.argc)
+					f:i32((df.sizeof << alloc.JITDSH) * (o.chain == 'call' and 2 or 1) + o.argc)
 					f:add()
 				else
-					f:i32(df.sizeof * 8)
+					f:i32(df.sizeof << alloc.JITDSH)
 					f:add()
 					f:load(dn)
 					f:add()
@@ -2995,6 +3025,22 @@ local function jitpieces(jm)
 		f:load(dfs)
 		f:load(cbase)
 		f:call(frame.ddone)
+		if not o.argc then
+			-- args past JITNARG were in the callee's room, see dcallstk
+			f:load(dn)
+			f:i32(alloc.JITNARG)
+			f:gtu()
+			f:iff(function()
+				f:loadg(gstack)
+				f:structget(stack, 'arr')
+				f:load(dfs)
+				f:i32(1)
+				f:add()
+				f:refnull(M.heap.eq)
+				f:load(dn)
+				f:arrayfill(vals)
+			end)
+		end
 		if o.chain then
 			-- the room for f & its args is past the stack's end again
 			f:loadg(gstack)
@@ -3029,9 +3075,19 @@ local function jitpieces(jm)
 			f:iff(function()
 				unlazy(f)
 				f:gap{ kind = 'under', 1 }
-				for i = 1, retc do
-					f:loadg(frame.dres[i])
-					f:call(tmppush)
+				for i = 1, retc == frame.RETALL and alloc.JITNRES or retc do
+					if retc == frame.RETALL then
+						f:loadg(frame.dresn)
+						f:i32(i)
+						f:ges()
+						f:iff(function()
+							f:loadg(frame.dres[i])
+							f:call(tmppush)
+						end)
+					else
+						f:loadg(frame.dres[i])
+						f:call(tmppush)
+					end
 				end
 				f:i32(0)
 				f:gap{ kind = 'exit', inner = f.scope - ctx.jitroot }
@@ -3103,6 +3159,58 @@ local function jitpieces(jm)
 			end)
 			js.dead = false
 		end
+	end
+	-- A call op's first piece when its function & args aren't all in slots, or it has more than JITNARG args:
+	-- the op doesn't use slots, so they're on the Lua stack. The function & the first JITNARG args go in dfn & dout,
+	-- & the stack's length drops to under the function. Args past JITNARG stay past the end, where a direct call
+	-- has the callee's params (see dsetup). dcall2 follows
+	local function dcallstk()
+		f:gap{ kind = 'arg', 8 }
+		f:push(i32)
+		f:store(dn)
+		f:i32(0)
+		f:store(dinl)
+		f:loadg(gstack)
+		f:call(stacklen)
+		f:load(dn)
+		f:sub()
+		f:i32(1)
+		f:sub()
+		f:tee(dfs)
+		f:structset(stack, 'len')
+		f:loadg(gstack)
+		f:structget(stack, 'arr')
+		f:load(dfs)
+		f:arrayget(vals)
+		f:store(dfn)
+		for i = 1, alloc.JITNARG do
+			f:load(dn)
+			f:i32(i)
+			f:ges()
+			f:iff(function()
+				f:loadg(gstack)
+				f:structget(stack, 'arr')
+				f:load(dfs)
+				f:i32(i)
+				f:add()
+				f:arrayget(vals)
+				f:store(dout[i])
+			end)
+		end
+		-- past the stack's end is nil but for those args
+		f:loadg(gstack)
+		f:structget(stack, 'arr')
+		f:load(dfs)
+		f:refnull(M.heap.eq)
+		f:load(dn)
+		f:i32(alloc.JITNARG)
+		f:load(dn)
+		f:i32(alloc.JITNARG)
+		f:ltu()
+		f:select()
+		f:i32(1)
+		f:add()
+		f:arrayfill(vals)
 	end
 	-- select inlined at a CallVarg op of one call with 1 fixed arg, keeping retc results, else the normal call.
 	-- With tail at a ReturnCallVarg: its 1 result goes in a slot for the Return after it, else the normal tail call
@@ -3230,7 +3338,7 @@ local function jitpieces(jm)
 			f:load(cfn)
 			f:structget(functy, 'frees')
 			f:load(myat)
-			f:i32(3)
+			f:i32(alloc.JITDSH)
 			f:shl()
 			argc()
 			f:add()
@@ -3344,6 +3452,19 @@ local function jitpieces(jm)
 				f:call(tmppush)
 			end)
 		end
+		-- the ones past JITNARG are still in the stack's array after them, see dcallstk
+		f:load(dn)
+		f:i32(alloc.JITNARG)
+		f:gtu()
+		f:iff(function()
+			f:loadg(gstack)
+			f:call(stacklen)
+			f:load(dn)
+			f:i32(alloc.JITNARG)
+			f:sub()
+			f:add()
+			f:structset(stack, 'len')
+		end)
 	end
 	-- dcall2's normal call, keeping retc results in outs: callone's fast path, else frame.calln
 	local function normalcall(retc)
@@ -3368,9 +3489,11 @@ local function jitpieces(jm)
 			end)
 			f:load(xcode)
 		end }
-		for i = 1, retc do
-			f:loadg(frame.dres[i])
-			f:store(outs[i])
+		if retc ~= frame.RETALL then
+			for i = 1, retc do
+				f:loadg(frame.dres[i])
+				f:store(outs[i])
+			end
 		end
 	end
 	-- The second piece of a call, after dcall's or dchain's: the function in dfn & dn args in dout, keeping retc
@@ -3408,6 +3531,12 @@ local function jitpieces(jm)
 			f:load(outs[i])
 			gpush()
 		end
+	end
+	-- dcall2 keeping every result. The op doesn't use slots, so they go on the Lua stack
+	local function dcallall()
+		normalcall(frame.RETALL)
+		unlazy(f)
+		pushdres()
 	end
 	-- dcall2 keeping 1 result after a first piece that inlined a builtin giving it unboxed as rep (see microbc's
 	-- inline). With dinl 1 that's pushed as an i64 or f64. Else the normal call's result is pushed, & a guard gap
@@ -3474,6 +3603,10 @@ local function jitpieces(jm)
 	end
 	dcalls2[#dcalls2+1] = slotpiece(function() dcall2(0, true) end)
 	local dcallt = slotpiece(dcalltail)
+	local dcallstkp = piece(dcallstk)
+	dcallstkp.need, dcallstkp.top, dcallstkp.fall, dcallstkp.slots = 0, 0, 0, false
+	local dcallallp = piece(dcallall)
+	dcallallp.need, dcallallp.top, dcallallp.fall, dcallallp.slots = 0, 0, 0, false
 	-- dcalls2n[rep], rep 1 for i64 & 2 for f64
 	local dcalls2n = { slotpiece(function() dcall2n('i64') end), slotpiece(function() dcall2n('f64') end) }
 	local dcalls3 = {}
@@ -3912,6 +4045,8 @@ local function jitpieces(jm)
 		nopiece = nopiece,
 		idxk = idxk,
 		dcallt = dcallt,
+		dcallstk = dcallstkp,
+		dcallall = dcallallp,
 		dcalls3 = dcalls3,
 		leave = leave,
 		inret = inret,

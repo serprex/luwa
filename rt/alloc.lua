@@ -70,8 +70,11 @@ tbl:define{
 -- 1 when the main function returned, 2 when it ran out of budget, 3 when it can't start at pc,
 -- 4 when a direct call returned (results in frame.dres).
 -- dargs is -1, or for a direct call from JIT'd code (see vm.jitpieces' dcall) the arg count, the args being a1..
+-- & the ones past JITNARG on the Lua stack where its params go
 -- JITNCHAIN: most args before the inner call in a direct call chain f(a1..ak, g(..)), see vm.jitpieces' dchain
 local JITNARG, JITNRES, JITNCHAIN = 6, 4, 3
+-- a direct call passes dargs as the callee's frame index << JITDSH + its arg count
+local JITDSH = 8
 local jitparams = { i32, i32, i32, M.refnull(bytes), M.refnull(vals), M.refnull(vals), i32 }
 for i = 1, JITNARG do
 	jitparams[#jitparams+1] = V
@@ -481,6 +484,7 @@ return {
 	functy = functy,
 	jitfty = jitfty,
 	JITNARG = JITNARG,
+	JITDSH = JITDSH,
 	JITNCHAIN = JITNCHAIN,
 	JITNRES = JITNRES,
 	jitcell = jitcell,
