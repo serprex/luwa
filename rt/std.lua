@@ -890,7 +890,7 @@ local std_string_sub = func(function(f)
 end)
 
 -- table.unpack(t, i=1, j=#t): push t[i..j]. # is the raw length.
--- A table with a metatable, or more than UNPACKMAX results, goes to argerror, which handles them
+-- A table with __index or __len in its metatable, or more than UNPACKMAX results, goes to argerror, which handles them
 local UNPACKMAX = 1000000
 local std_table_unpack = func(function(f)
 	local i, j = f:locals(i64, 2)
@@ -902,7 +902,17 @@ local std_table_unpack = func(function(f)
 	f:refisnull()
 	f:eqz()
 	f:iff(function()
-		raise(f)
+		for _, k in ipairs{ '__index', '__len' } do
+			f:load(t)
+			f:loadg(GS[k])
+			f:i32(frame.metabits[k])
+			f:call(frame.metaget)
+			f:refisnull()
+			f:eqz()
+			f:iff(function()
+				raise(f)
+			end)
+		end
 	end)
 	-- i & j as i64s, so a big range can't wrap
 	for n, ix in ipairs{ i, j } do

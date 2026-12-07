@@ -2181,11 +2181,16 @@ local function mkdsetup(chain)
 			f:tee(paramc)
 			f:load(argc)
 			f:lts()
-			-- more args than params only when it takes varargs
+			-- more args than params: varargs when it takes them, else they're dropped, but args past JITNARG
+			-- would be on the Lua stack where its locals go
 			f:tee(nv)
 			f:load(cfn)
 			f:structget(functy, 'isdotdotdot', false)
 			f:eqz()
+			f:band()
+			f:load(argc)
+			f:i32(alloc.JITNARG)
+			f:gtu()
 			f:band()
 			-- not too many frames, not too deep on the wasm stack, & fuel left, like runframes.
 			-- In a call chain f's record comes first
@@ -2232,6 +2237,9 @@ local function mkdsetup(chain)
 			f:sub()
 			f:i32(0)
 			f:load(nv)
+			f:load(cfn)
+			f:structget(functy, 'isdotdotdot', false)
+			f:band()
 			f:select()
 			f:store(nv)
 			-- where the caller's stack ends: past its locals when it's lazy, as it has nothing else there.
