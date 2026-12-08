@@ -20,8 +20,7 @@ const timeout = 120000;
 // Files that only make sense for C Lua, or that run the whole suite.
 // api, memerr & code skip themselves when T is missing, big does under _soft
 const skip = {
-	all: "runs the whole suite, try once the rest pass",
-	files: "file system & os heavy, revisit once io is fuller",
+	all: "runs every file again",
 	gengc: "tests the C collector's generational mode",
 	heavy: "needs huge memory, not run by all.lua either",
 	main: "runs the lua executable",
