@@ -170,6 +170,15 @@ local raise = func(i32, void, function(f, code)
 end)
 raise.name = 'parse.raise'
 C.raise = raise
+-- For a choice where none of the tokens it wants is next: C Lua's "<what> expected", n as in E.expectwhat
+local function expectwhat(n)
+	return function(f, L)
+		f:i32(n)
+		f:storeg(errs.n)
+		f:i32(E.expectwhat)
+		f:call(raise)
+	end
+end
 local hooks = {
 	tok = tok,
 	line = curline,
@@ -1952,7 +1961,7 @@ local G_ = {
 					end)
 				end)}
 			end)(),
-			seq{open'for', capname('s1', 'k1'), act(function(f) f:i32(0) f:call(scopen) end), o{
+			seq{open'for', capname('s1', 'k1'), act(function(f) f:i32(0) f:call(scopen) end), o({
 				-- numeric: ForPrep keeps the loop's state in 3 locals in a row: counter, limit, step
 				seq{'=', ExpOr, act(function(f) discharge(f, 1) f:drop() end), ',', ExpOr,
 					act(function(f, L)
@@ -1995,6 +2004,17 @@ local G_ = {
 						f:call(C.emitarg)
 						pc(f)
 						f:store(L.c)
+						-- counter & limit, like C Lua's 2. In scope where ForLoop jumps back to, as cleardead
+						-- clears a named slot out of scope
+						fget(f, 'actives')
+						C.vllen(f)
+						f:store(L.r)
+						f:load(L.a)
+						f:call(C.hiddenvar)
+						f:load(L.a)
+						f:i32(1)
+						f:add()
+						f:call(C.hiddenvar)
 					end),
 					'do',
 					act(function(f, L)
@@ -2003,9 +2023,6 @@ local G_ = {
 						curline(f)
 						f:storeg(G.fixline)
 						op(f, bc.LoadLocal, function() f:load(L.a) end)
-						fget(f, 'actives')
-						C.vllen(f)
-						f:store(L.r)
 						f:load(L.s1)
 						f:refcast(R.str)
 						f:i32(K.loc)
@@ -2087,10 +2104,21 @@ local G_ = {
 						op(f, bc.StoreLocal, function() f:load(tv) end)
 						op(f, bc.StoreLocal, function() f:load(ts) end)
 						op(f, bc.StoreLocal, function() f:load(tf) end)
+						-- the function, the state & the value to close, like C Lua's. In scope once set,
+						-- as cleardead clears a named slot out of scope, & tbcpush's call can collect
+						fget(f, 'actives')
+						C.vllen(f)
+						f:store(L.r)
+						f:load(tf)
+						f:call(C.hiddenvar)
+						f:load(ts)
+						f:call(C.hiddenvar)
 						f:loadg(G.htbcpush)
 						f:refisnull()
 						f:eqz()
 						f:iff(function()
+							f:load(L.a)
+							f:call(C.hiddenvar)
 							C.tbcpush(f, function()
 								op(f, bc.LoadLocal, function() f:load(L.a) end)
 							end, function() f:call(S'(for state)') end, function() f:load(L.a) end)
@@ -2125,9 +2153,6 @@ local G_ = {
 						end)
 						f:i32(0)
 						f:storeg(G.fixline)
-						fget(f, 'actives')
-						C.vllen(f)
-						f:store(L.r)
 						-- names past the 2nd, then the 2nd's value waits in tx for ForIn's jump to land
 						forloop(f, function()
 							f:load(nv)
@@ -2204,7 +2229,7 @@ local G_ = {
 						f:call(scclose)
 					end),
 				},
-			}},
+			}, expectwhat(2))},
 			-- function a.b:c(): the function first, then a's load & the stores
 			(function()
 				local function pushn(f, L)
@@ -2850,7 +2875,7 @@ local G_ = {
 			enter(f, L)
 			saveline(f, L)
 		end),
-		o{
+		o({
 			seq{open'(', p(Explist(-1)), close(')', '(', line)},
 			seq{Table, act(function(f, L)
 				f:i32(1)
@@ -2861,7 +2886,7 @@ local G_ = {
 				f:i32(1)
 				f:store(L.xr)
 			end),
-		},
+		}, expectwhat(1)),
 		act(function(f, L)
 			f:load(L.xr)
 			f:i32(-1)
@@ -2940,8 +2965,11 @@ local G_ = {
 			local Varg = seq{'...', act(function(f)
 				fset(f, 'isvararg', function() f:i32(1) end)
 			end), p(capname('vn', 'vk'))}
-			return p(o{Varg, seq{val(lex._ident, param), m(when(commaname, seq{',', val(lex._ident, param)})),
-				p(seq{',', Varg})}})
+			-- like C Lua's parlist, anything else where a param can go is "<name> or '...' expected"
+			local noparam = expectwhat(3)
+			return o({Varg, seq{val(lex._ident, param), m(when(commaname, seq{',', val(lex._ident, param)})),
+				p(seq{',', o({Varg}, noparam)})}, when(function(f) tok(f) f:i32(lex._pr) f:eq() end, act(function() end))},
+				noparam)
 		end)(),
 		')',
 		act(function(f, L)

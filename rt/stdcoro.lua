@@ -265,6 +265,15 @@ local corokill = func(function(f)
 	f:load(co)
 	f:refnull(coro)
 	f:structset(coro, 'caller')
+	-- like C Lua's lua_closethread, another coro's frames go before its variables close
+	f:load(co)
+	f:loadg(oluastack)
+	f:refeq()
+	f:eqz()
+	f:iff(function()
+		f:load(co)
+		f:call(frame.dropstack)
+	end)
 end)
 
 -- _luwa.coroexit(caller, ok, msg): the running coro, which closed itself, goes back to caller dead.

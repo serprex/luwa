@@ -2875,6 +2875,16 @@ local switchto = func(R.coro, void, function(f, co)
 	f:storeg(gframes)
 end)
 
+-- A dead coro lets go of its stack & frames
+local dropstack = func(R.coro, void, function(f, co)
+	f:load(co)
+	f:refnull(alloc.stack)
+	f:structset(coro, 'stack')
+	f:load(co)
+	f:refnull(alloc.frames)
+	f:structset(coro, 'data')
+end)
+
 -- Push n values of another coro's stack, starting at slot i
 local pushfrom = func(R.stack, i32, i32, void, function(f, src, i, n)
 	local len = f:locals(i32)
@@ -2920,6 +2930,20 @@ local coroback = func(i32, i32, i32, i32, i32, function(f, ok, i, n, st)
 	f:load(i)
 	f:load(n)
 	f:call(pushfrom)
+	-- a coro that finished has no use for its stack & frames. One killed by an error keeps them for debug.traceback
+	f:load(st)
+	f:i32(corostate.dead)
+	f:eq()
+	f:iff(function()
+		f:load(co)
+		f:structget(coro, 'data')
+		f:structget(alloc.frames, 'len')
+		f:eqz()
+		f:iff(function()
+			f:load(co)
+			f:call(dropstack)
+		end)
+	end)
 	getf(f, 'pc')
 end)
 
@@ -3570,6 +3594,7 @@ end)
 
 return {
 	calltypes = calltypes,
+	dropstack = dropstack,
 	RETALL = RETALL,
 	bcarg = bcarg,
 	getf = getf,

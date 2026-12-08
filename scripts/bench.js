@@ -7,7 +7,7 @@
 //   scripts/bench.js micro        every bench in bench/micro
 //   scripts/bench.js x/y.lua      a file outside bench/, from the cwd
 //   scripts/bench.js -n 5         best of 5
-//   scripts/bench.js --native     also time the host's lua
+//   scripts/bench.js --native     also time bench/lua, the reference Lua built with musl (scripts/mknativelua.sh)
 //   scripts/bench.js --vs dir     also time luwa from another checkout, like a git archive of HEAD
 //   scripts/bench.js -j 8         run 8 benches at once (default 1), rows still print in order
 // Env vars reach luwa, so LUWA_NOJIT=1 scripts/bench.js times eval alone
@@ -21,6 +21,7 @@ const here = fileURLToPath(import.meta.url);
 const root = path.join(path.dirname(here), "..");
 const benchdir = path.join(root, "bench");
 const reflua = path.join(benchdir, "lua.wasm");
+const nativelua = path.join(benchdir, "lua");
 
 const argv = process.argv.slice(2);
 if (argv[0] === "--wasi") {
@@ -61,11 +62,15 @@ if (argv[0] === "--wasi") {
 		console.error("bench/lua.wasm missing, run scripts/mkreflua.sh");
 		process.exit(1);
 	}
+	if (native && !fs.existsSync(nativelua)) {
+		console.error("bench/lua missing, run scripts/mknativelua.sh");
+		process.exit(1);
+	}
 	const engines = [
 		["luwa", f => ["node", [path.join(root, "main.js"), f]]],
 		["ref", f => ["node", ["--no-warnings", here, "--wasi", f]]],
 	];
-	if (native) engines.push(["native", f => ["lua", [f]]]);
+	if (native) engines.push(["native", f => [nativelua, [f]]]);
 	if (vs) engines.push(["vs", f => ["node", [path.join(vs, "main.js"), f]]]);
 
 	// Best wall time in seconds & the output of the last run
