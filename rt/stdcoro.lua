@@ -243,10 +243,25 @@ local tbclist = func(function(f)
 	f:call(tmppush)
 end)
 
--- _luwa.corokill(co): co is dead from now on. Gives the error that killed it (nil if none) & co's caller,
--- then clears them. With no caller a running co can't yield while it closes itself
-local corokill = func(function(f)
+-- _luwa.corodetach(co): gives the running coro co's caller, then clears it, so co can't yield while it closes itself
+local corodetach = func(function(f)
 	local co = f:locals(R.coro)
+	f:i32(0)
+	f:call(param)
+	f:refcast(R.coro)
+	f:tee(co)
+	f:structget(coro, 'caller')
+	f:call(tmppush)
+	f:load(co)
+	f:refnull(coro)
+	f:structset(coro, 'caller')
+end)
+
+-- _luwa.cororeset(co, fn): co, suspended or dead, gets a new stack with fn waiting to run, like create's.
+-- Its to-be-closed variables stay. Gives the error that killed it (nil if none), then clears it
+local cororeset = func(function(f)
+	local co = f:locals(R.coro)
+	local st = f:locals(R.stack)
 	f:i32(0)
 	f:call(param)
 	f:refcast(R.coro)
@@ -254,26 +269,33 @@ local corokill = func(function(f)
 	f:structget(coro, 'err')
 	f:call(tmppush)
 	f:load(co)
-	f:structget(coro, 'caller')
-	f:call(tmppush)
-	f:load(co)
-	f:i32(corostate.dead)
-	f:structset(coro, 'state')
-	f:load(co)
 	f:refnull(M.heap.eq)
 	f:structset(coro, 'err')
 	f:load(co)
-	f:refnull(coro)
-	f:structset(coro, 'caller')
-	-- like C Lua's lua_closethread, another coro's frames go before its variables close
+	f:i32(corostate.wait)
+	f:structset(coro, 'state')
+	-- an error in a hook may have killed it
 	f:load(co)
-	f:loadg(oluastack)
-	f:refeq()
-	f:eqz()
-	f:iff(function()
-		f:load(co)
-		f:call(frame.dropstack)
-	end)
+	f:i32(alloc.NOHOOK)
+	f:structset(coro, 'hookn')
+	f:load(co)
+	f:i32(16)
+	f:call(alloc.newstack)
+	f:tee(st)
+	f:structset(coro, 'stack')
+	f:load(co)
+	f:i32(df.sizeof * 4)
+	f:call(alloc.newframes)
+	f:structset(coro, 'data')
+	f:load(st)
+	f:structget(alloc.stack, 'arr')
+	f:i32(0)
+	f:i32(1)
+	f:call(param)
+	f:arrayset(vals)
+	f:load(st)
+	f:i32(1)
+	f:structset(alloc.stack, 'len')
 end)
 
 -- _luwa.coroexit(caller, ok, msg): the running coro, which closed itself, goes back to caller dead.
@@ -347,6 +369,7 @@ return {
 	coro_running = coro_running,
 	coro_status = coro_status,
 	tbclist = tbclist,
-	corokill = corokill,
+	corodetach = corodetach,
+	cororeset = cororeset,
 	coroexit = coroexit,
 }
