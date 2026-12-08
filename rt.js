@@ -1,4 +1,5 @@
 // rt.wasm keeps Lua values as WasmGC objects, so JS holds them directly
+import { HostIO } from './hostio.js';
 
 const wasmurl = new URL('rt.wasm', import.meta.url);
 const isnode = typeof process !== 'undefined' && process.versions && process.versions.node;
@@ -6,10 +7,6 @@ const rtwa = isnode ?
 	// node has fetch too, but it can't fetch file: urls
 	import('node:fs/promises').then(fs => fs.readFile(wasmurl)) :
 	fetch(wasmurl, {cache:'no-cache'}).then(r => r.arrayBuffer());
-// files & processes, only under node
-const [nodefs, nodecp] = isnode ?
-	await Promise.all([import('node:fs'), import('node:child_process')]) : [null, null];
-
 async function rtwathen(ab) {
 	const ffi = new FFI();
 	const host = {
@@ -200,8 +197,8 @@ class FFI {
 		this.mod = null;
 		// set while rawexec runs
 		this.busy = false;
-		// open files for _luwa.host, by number. 0 1 2 are stdin, stdout, stderr
-		this.files = [{ pos: 0, data: null, fd: 0 }, { pos: 0, data: null, fd: 1 }, { pos: 0, data: null, fd: 2 }];
+		// files & processes for _luwa.host
+		this.io = new HostIO();
 	}
 	newtbl() {
 		return this.mod.newtbl();
@@ -262,106 +259,24 @@ class FFI {
 				return "Unknown type: " + m.typeof(v);
 		}
 	}
-	// _luwa.host(op, a, b) from Lua. Ops get Lua values & give one back
+	// _luwa.host(op, a, b) from Lua, see hostio.js. Ops get Lua values & give one back
 	host(op, a, b) {
 		const m = this.mod;
-		const str = v => new TextDecoder().decode(this.strbytes(v));
-		const ret = v => {
-			if (v === null || v === undefined) return null;
-			if (v === true) return m.newbool(1);
-			if (v === false) return m.newbool(0);
-			if (typeof v === 'bigint') return m.newi64(v);
-			if (typeof v === 'number') return m.newf64(v);
-			if (typeof v === 'string' || v instanceof Uint8Array) return this.newstr(v);
-			throw new Error('host: bad result ' + v);
+		const bytes = v => this.strbytes(v);
+		const h = {
+			bytes,
+			str: v => new TextDecoder().decode(bytes(v)),
+			int: v => m.intval(v),
+			isint: v => m.typeof(v) === 0,
 		};
-		const fd = () => this.files[Number(m.intval(a))];
-		switch (str(op)) {
-			case 'open': {
-				const name = str(a), mode = str(b);
-				try {
-					const f = { pos: 0, data: null, fd: -1 };
-					if (mode[0] == 'r' && !mode.includes('+')) {
-						f.data = nodefs.readFileSync(name);
-					} else {
-						f.fd = nodefs.openSync(name, mode.replace('b', ''));
-					}
-					this.files.push(f);
-					return ret(BigInt(this.files.length - 1));
-				} catch (e) {
-					return ret(`${name}: ${e.code == 'ENOENT' ? 'No such file or directory' : e.message}`);
-				}
-			}
-			case 'popen': {
-				try {
-					const data = nodecp.execSync(str(a), { stdio: ['inherit', 'pipe', 'inherit'], maxBuffer: 1 << 30 });
-					this.files.push({ pos: 0, data, fd: -1 });
-					return ret(BigInt(this.files.length - 1));
-				} catch (e) {
-					return ret(e.message);
-				}
-			}
-			case 'read': {
-				// fmt is 'a', 'l', 'L', or a byte count
-				const f = fd();
-				if (f.data === null) {
-					f.data = f.fd == 0 && nodefs ? nodefs.readFileSync(0) : new Uint8Array(0);
-				}
-				const d = f.data, n = d.length;
-				if (m.typeof(b) == 0) {
-					const cnt = Number(m.intval(b));
-					if (f.pos >= n && cnt > 0) return null;
-					const r = d.subarray(f.pos, f.pos + cnt);
-					f.pos += r.length;
-					return ret(r);
-				}
-				const fmt = str(b);
-				if (fmt == 'a') {
-					const r = d.subarray(f.pos);
-					f.pos = n;
-					return ret(r);
-				}
-				if (f.pos >= n) return null;
-				let e = d.indexOf(10, f.pos);
-				if (e == -1) e = n;
-				const r = d.subarray(f.pos, fmt == 'L' && e < n ? e + 1 : e);
-				f.pos = Math.min(e + 1, n);
-				return ret(r);
-			}
-			case 'write': {
-				const f = fd(), bytes = this.strbytes(b);
-				if (nodefs) nodefs.writeSync(f.fd, bytes);
-				else console.log(new TextDecoder().decode(bytes));
-				return 1;
-			}
-			case 'close': {
-				const f = fd();
-				if (f.fd > 2) nodefs.closeSync(f.fd);
-				f.fd = -1;
-				f.data = null;
-				return 1;
-			}
-			case 'flush':
-				return 1;
-			case 'getenv':
-				return isnode ? ret(process.env[str(a)]) : null;
-			case 'clock':
-				return ret(isnode ? process.cpuUsage().user / 1e6 : performance.now() / 1000);
-			case 'time':
-				return ret(BigInt(Math.floor(Date.now() / 1000)));
-			case 'exit':
-				if (isnode) process.exit(Number(m.intval(a)));
-				return null;
-			case 'remove':
-				try {
-					nodefs.unlinkSync(str(a));
-					return 1;
-				} catch (e) {
-					return ret(`${str(a)}: ${e.message}`);
-				}
-			default:
-				throw new Error('host: unknown op ' + str(op));
-		}
+		const v = this.io.run(h.str(op), a, b, h);
+		if (v === null || v === undefined) return null;
+		if (v === true) return m.newbool(1);
+		if (v === false) return m.newbool(0);
+		if (typeof v === 'bigint') return m.newi64(v);
+		if (typeof v === 'number') return m.newf64(v);
+		if (typeof v === 'string' || v instanceof Uint8Array) return this.newstr(v);
+		throw new Error('host: bad result ' + v);
 	}
 
 	// Lua traceback of the running coro, read from its frames. For wasm traps,

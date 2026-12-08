@@ -53,9 +53,9 @@ end
 function P.p(r)
 	return rule('opt', { r = norm(r) })
 end
--- one of the rules
-function P.o(list)
-	return rule('alt', { alts = norms(list) })
+-- one of the rules. err(f, L) raises when none is next, else it's opts.unexpected
+function P.o(list, err)
+	return rule('alt', { alts = norms(list), err = err })
 end
 -- the rule named name. args(f, L) pushes its params, sink(f, L) takes its results (they're dropped without one)
 function P.V(name, args, sink)
@@ -321,7 +321,7 @@ function gen(f, L, r)
 			gen(f, L, r.r)
 		end)
 	elseif k == 'alt' then
-		choice(f, L, r.alts, function() opts.unexpected(f, L) end)
+		choice(f, L, r.alts, function() (r.err or opts.unexpected)(f, L) end)
 	elseif k == 'when' then
 		gen(f, L, r.r)
 	elseif k == 'ref' then

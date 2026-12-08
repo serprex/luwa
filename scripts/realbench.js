@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Times the real programs in bench/private (gitignored) in luwa, the reference Lua built to wasm & native lua.
+// Times the real programs in bench/private (gitignored) in luwa, the reference Lua built to wasm
+// & built native with musl (bench/lua, scripts/mknativelua.sh).
 // Each is sized to take 1-3s in native lua, but mkrt, which builds rt.wasm once (0.2s, -x doesn't change it).
 // Engines take turns each run, the median of -n runs is shown with the spread (max - min over median).
 // Outputs are compared to native's, a mismatch is marked.
@@ -32,7 +33,12 @@ const engines = [
 	["luwa", args => ["node", [path.join(root, "main.js"), ...args]]],
 	["ref", args => ["node", ["--no-warnings", path.join(root, "scripts", "bench.js"), "--wasi", ...args]]],
 ];
-if (native) engines.push(["native", args => ["lua", args]]);
+const nativelua = path.join(root, "bench", "lua");
+if (native && !fs.existsSync(nativelua)) {
+	console.error("bench/lua missing, run scripts/mknativelua.sh");
+	process.exit(1);
+}
+if (native) engines.push(["native", args => [nativelua, args]]);
 if (vs) engines.push(["vs", args => ["node", [path.join(vs, "main.js"), ...args]]]);
 
 // AWFY prints its own timings, drop those lines before comparing

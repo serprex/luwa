@@ -1011,6 +1011,7 @@ C.E = {
 	lex = 4, -- lexing error: n is its code, s & e from the lexer
 	syntax = 5, -- syntax error near
 	limit = 6, -- too many <n> (limit is ...) in function at line n2 (main function when 0) near
+	expectwhat = 7, -- <what> expected near, n says what: function arguments, '=' or 'in', <name> or '...'
 	-- which limit, for limit's n
 	lregs = 1, -- registers, 255
 	llocals = 2, -- local variables, 200
@@ -1569,6 +1570,12 @@ C.activate = func(M.ref(var), void, function(f, v)
 	fget(f, 'actives')
 	f:load(lv)
 	f:call(C.vlpush)
+end)
+-- A slot the compiler keeps loop state in, named for debug.getlocal like C Lua's '(for state)'. In scope from here
+C.hiddenvar = func(i32, void, function(f, slot)
+	newvar(f, function() f:call(S'(for state)') end, function() f:loadg(G.cfs) end, K.loc,
+		function() f:load(slot) end, function() f:i32(0) end, function() f:i32(0) end)
+	f:call(C.activate)
 end)
 -- Locals in scope past the first n go out of scope here
 C.deactivate = func(i32, void, function(f, n)

@@ -2288,17 +2288,30 @@ function table.sort(...)
 	end
 end
 
--- Files are userdata with iometa as metatable. fds has the host's file number of each open one,
--- popens the ones from io.popen
+-- Files are userdata with iometa as metatable. fds has the host's file number of each open one.
+-- The host (hostio.js) buffers them like C's stdio
 local iometa <const> = {}
 local fds <const> = debug_setmetatable({}, { __mode = 'k' })
-local popens <const> = debug_setmetatable({}, { __mode = 'k' })
 local udnew <const> = _luwa.udnew
-local mkfile <const> = function(fd, popen)
+local mkfile <const> = function(fd)
 	local f = udnew(iometa)
 	fds[f] = fd
-	popens[f] = popen
 	return f
+end
+-- nil, message & errno of the host op that just failed, like luaL_fileresult.
+-- The message starts with name when there is one
+local ioerr <const> = function(name)
+	local msg = host('errmsg')
+	if name then
+		msg = name .. ': ' .. msg
+	end
+	return nil, msg, host('errno')
+end
+-- C's 3 results of how a process ended, from the host's 'exit 0' or 'signal 9'
+local execresult <const> = function(r)
+	local sp = string_find(r, ' ', 1, true)
+	local what, code = string_sub(r, 1, sp - 1), _tonumber(string_sub(r, sp + 1))
+	return what == 'exit' and code == 0 or nil, what, code
 end
 local function io_type(f)
 	if debug_getmetatable(f) == iometa then
@@ -2306,56 +2319,98 @@ local function io_type(f)
 	end
 end
 io.type = io_type
-local checkfile <const> = function(f, fname)
-	local isfile = _type(f) == 'userdata' and debug_getmetatable(f) == iometa
-	local fd = isfile and fds[f]
+-- f's host file number, like tofile in liolib.c. none is when there's no arg
+local tofile <const> = function(f, fname, none)
+	if _type(f) ~= 'userdata' or debug_getmetatable(f) ~= iometa then
+		argerr(1, fname, 'FILE* expected, got ' .. argtypename(f, none))
+	end
+	local fd = fds[f]
 	if not fd then
-		_error("bad argument #1 to '" .. fname .. "' (" ..
-			(isfile and 'attempt to use a closed file' or 'FILE* expected, got ' .. argtypename(f)) .. ")")
+		_error('attempt to use a closed file')
 	end
 	return fd
 end
-local io_open <const> = function(filename, mode)
-	_assert(_type(filename) == 'string', "bad argument #1 to 'open' (string expected)")
-	mode = mode or 'r'
-	local fd = host('open', filename, mode)
-	if math_type(fd) == 'integer' then
-		return mkfile(fd)
+local io_open <const> = function(...)
+	local argc = _select('#', ...)
+	local filename, mode = ...
+	filename = checkstr(filename, 1, 'open', argc)
+	mode = mode == nil and 'r' or checkstr(mode, 2, 'open', argc)
+	-- r w or a, then maybe +, then b's
+	if not string_find(mode, '^[rwa]%+?b*$') then
+		argerr(2, 'open', 'invalid mode')
 	end
-	return nil, fd, 2
+	-- without the b's it's a mode node knows
+	local fd = host('open', filename, (string_gsub(mode, 'b', '')))
+	if fd == false then
+		return ioerr(filename)
+	end
+	return mkfile(fd)
 end
 io.open = io_open
-function io.popen(cmd, mode)
-	_assert(mode == nil or mode == 'r', "io.popen: only mode 'r' is supported")
-	local fd = host('popen', cmd)
-	if math_type(fd) == 'integer' then
-		return mkfile(fd, true)
+function io.popen(...)
+	local argc = _select('#', ...)
+	local prog, mode = ...
+	prog = checkstr(prog, 1, 'popen', argc)
+	mode = mode == nil and 'r' or checkstr(mode, 2, 'popen', argc)
+	if mode ~= 'r' and mode ~= 'w' then
+		argerr(2, 'popen', 'invalid mode')
 	end
-	return nil, fd
+	local fd = host('popen', prog, mode)
+	if fd == false then
+		return ioerr(prog)
+	end
+	return mkfile(fd)
+end
+function io.tmpfile()
+	local fd = host('tmpfile')
+	if fd == false then
+		return ioerr()
+	end
+	return mkfile(fd)
 end
 local stdin <const>, stdout <const>, stderr = mkfile(0), mkfile(1), mkfile(2)
 io.stdin, io.stdout, io.stderr = stdin, stdout, stderr
 local io_in, io_out = stdin, stdout
 
-local readfmts <const> = function(fd, ...)
+-- Reads each format, like g_read in liolib.c. first is the arg number of the first format.
+-- Stops at the first that fails, giving nil for it
+local readfmts <const> = function(fd, first, ...)
 	local n = _select('#', ...)
 	if n == 0 then
-		return host('read', fd, 'l')
+		local v = host('read', fd, 'l')
+		if v == false then
+			return ioerr()
+		end
+		return v
 	end
 	local res = {}
 	for i = 1, n do
 		local fmt = _select(i, ...)
-		if _type(fmt) == 'string' then
-			if string_byte(fmt, 1) == 42 then -- old style '*a'
-				fmt = string_sub(fmt, 2)
-			end
-			fmt = string_sub(fmt, 1, 1)
-			_assert(fmt == 'a' or fmt == 'l' or fmt == 'L', "bad argument #" .. i .. " to 'read' (invalid format)")
+		local v
+		if _type(fmt) == 'number' then
+			fmt = checkint(fmt, i + first - 1, 'read', n + first - 1)
+			-- a negative count is huge as C's size_t
+			v = host('read', fd, fmt < 0 and maxint or fmt)
 		else
-			fmt = tointeger(fmt)
-			_assert(fmt, "bad argument #" .. i .. " to 'read' (invalid format)")
+			fmt = checkstr(fmt, i + first - 1, 'read', n + first - 1)
+			local c = string_byte(fmt, 1)
+			if c == 42 then -- old style '*a'
+				c = string_byte(fmt, 2)
+			end
+			if c == 110 then -- n
+				v = host('read', fd, 'n')
+				if v then
+					v = _tonumber(v)
+				end
+			elseif c == 108 or c == 76 or c == 97 then -- l L a
+				v = host('read', fd, string_char(c))
+			else
+				argerr(i + first - 1, 'read', 'invalid format')
+			end
 		end
-		local v = host('read', fd, fmt)
+		if v == false then
+			return ioerr()
+		end
 		res[i] = v
 		if v == nil then
 			return table_unpack(res, 1, i)
@@ -2363,60 +2418,106 @@ local readfmts <const> = function(fd, ...)
 	end
 	return table_unpack(res, 1, n)
 end
-local writeargs <const> = function(f, fd, ...)
-	for i = 1, _select('#', ...) do
+-- Writes each arg, like g_write. On failure also gives how many bytes got written
+local writeargs <const> = function(f, fd, first, ...)
+	local n = _select('#', ...)
+	local total = 0
+	for i = 1, n do
 		local s = _select(i, ...)
 		if _type(s) == 'number' then
 			s = s .. ''
+		else
+			s = checkstr(s, i + first - 1, 'write', n + first - 1)
 		end
-		_assert(_type(s) == 'string', "bad argument #" .. i .. " to 'write' (string expected, got " .. _type(s) .. ")")
-		host('write', fd, s)
+		if host('write', fd, s) == false then
+			local a, b, c = ioerr()
+			return a, b, c, total
+		end
+		total = total + #s
 	end
 	return f
 end
-local fileclose <const> = function(f)
-	local fd = checkfile(f, 'close')
-	host('close', fd)
-	fds[f] = nil
-	if popens[f] then
-		return true, 'exit', 0
+-- Closes f, the standard files stay open
+local fileclose <const> = function(f, fd)
+	if fd <= 2 then
+		return nil, 'cannot close standard file'
 	end
-	return true
+	fds[f] = nil
+	local r = host('close', fd)
+	if r == false then
+		return ioerr()
+	elseif r == true then
+		return true
+	end
+	return execresult(r)
 end
-local filelines <const> = function(f, fd, close, ...)
+-- The function lines gives, like io_readline. close is when lines opened the file
+local readline <const> = function(f, close, ...)
+	if ... then
+		return ...
+	end
+	if _select('#', ...) > 1 then
+		_error((_select(2, ...)))
+	end
+	if close and fds[f] then
+		fileclose(f, fds[f])
+	end
+end
+local filelines <const> = function(f, close, ...)
 	local n <const> = _select('#', ...)
+	if n > 250 then
+		argerr(252, 'lines', 'too many arguments')
+	end
 	local fmts <const> = { ... }
 	return function()
-		local fd = checkfile(f, 'lines')
-		local v
-		if n == 0 then
-			v = host('read', fd, 'l')
-		else
-			v = readfmts(fd, table_unpack(fmts, 1, n))
+		local fd = fds[f]
+		if not fd then
+			_error('file is already closed')
 		end
-		if v == nil and close then
-			fileclose(f)
-		end
-		return v
+		return readline(f, close, readfmts(fd, 2, table_unpack(fmts, 1, n)))
 	end
+end
+-- A file named by s opened in mode, or an error
+local opencheck <const> = function(s, mode)
+	local f, err = io_open(s, mode)
+	if not f then
+		_error("cannot open file '" .. s .. "' (" .. string_sub(err, #s + 3) .. ")")
+	end
+	return f
+end
+-- The default input or output, it mustn't be closed
+local iofile <const> = function(f, what)
+	local fd = fds[f]
+	if not fd then
+		_error('default ' .. what .. ' file is closed')
+	end
+	return fd
 end
 
 iometa.__index = iometa
 iometa.__name = 'FILE*'
-function iometa:read(...)
-	return readfmts(checkfile(self, 'read'), ...)
+function iometa.read(...)
+	local f = ...
+	return readfmts(tofile(f, 'read', _select('#', ...) == 0), 2, _select(2, ...))
 end
-function iometa:write(...)
-	return writeargs(self, checkfile(self, 'write'), ...)
+function iometa.write(...)
+	local f = ...
+	return writeargs(f, tofile(f, 'write', _select('#', ...) == 0), 2, _select(2, ...))
 end
-function iometa:lines(...)
-	return filelines(self, checkfile(self, 'lines'), false, ...)
+function iometa.lines(...)
+	local f = ...
+	tofile(f, 'lines', _select('#', ...) == 0)
+	return filelines(f, false, _select(2, ...))
 end
-iometa.close = fileclose
+function iometa.close(...)
+	local f = ...
+	return fileclose(f, tofile(f, 'close', _select('#', ...) == 0))
+end
 -- local f <close> = io.open(...) closes f, unless it's closed already
 function iometa:__close()
-	if fds[self] then
-		fileclose(self)
+	local fd = fds[self]
+	if fd then
+		fileclose(self, fd)
 	end
 end
 function iometa.__gc(...)
@@ -2424,21 +2525,59 @@ function iometa.__gc(...)
 	if _type(f) ~= 'userdata' or debug_getmetatable(f) ~= iometa then
 		_error("bad argument #1 to '__gc' (FILE* expected, got " .. argtypename(f, _select('#', ...) == 0) .. ')')
 	end
-	if fds[f] then
-		fileclose(f)
+	local fd = fds[f]
+	if fd then
+		fileclose(f, fd)
 	end
 end
-function iometa:flush()
-	checkfile(self, 'flush')
-	return self
-end
-function iometa:setvbuf()
-	checkfile(self, 'setvbuf')
+local fileflush <const> = function(fd)
+	if host('flush', fd) == false then
+		return ioerr()
+	end
 	return true
 end
-function iometa:seek()
-	checkfile(self, 'seek')
-	return nil, 'seek is not supported'
+function iometa.flush(...)
+	local f = ...
+	return fileflush(tofile(f, 'flush', _select('#', ...) == 0))
+end
+-- n of the option names in opts, like luaL_checkoption
+local checkoption <const> = function(v, n, fname, argc, opts, def)
+	if v == nil and def then
+		v = def
+	end
+	v = checkstr(v, n, fname, argc)
+	for i = 1, #opts do
+		if opts[i] == v then
+			return v
+		end
+	end
+	argerr(n, fname, "invalid option '" .. v .. "'")
+end
+local seekops <const> = { 'set', 'cur', 'end' }
+local seekhost <const> = { set = 'seekset', cur = 'seekcur', ['end'] = 'seekend' }
+function iometa.seek(...)
+	local argc = _select('#', ...)
+	local f, whence, offset = ...
+	local fd = tofile(f, 'seek', argc == 0)
+	whence = checkoption(whence, 2, 'seek', argc, seekops, 'cur')
+	offset = offset == nil and 0 or checkint(offset, 3, 'seek', argc)
+	local r = host(seekhost[whence], fd, offset)
+	if r == false then
+		return ioerr()
+	end
+	return r
+end
+local vbufops <const> = { 'no', 'full', 'line' }
+function iometa.setvbuf(...)
+	local argc = _select('#', ...)
+	local f, mode, size = ...
+	local fd = tofile(f, 'setvbuf', argc == 0)
+	mode = checkoption(mode, 2, 'setvbuf', argc, vbufops)
+	if size ~= nil then
+		checkint(size, 3, 'setvbuf', argc)
+	end
+	host('setvbuf', fd, mode)
+	return true
 end
 function iometa:__tostring()
 	if fds[self] then
@@ -2447,56 +2586,273 @@ function iometa:__tostring()
 	return 'file (closed)'
 end
 
+-- io.input & io.output, like g_iofile
+local setiofile <const> = function(file, fname, mode)
+	if _type(file) == 'string' or _type(file) == 'number' then
+		return opencheck(file .. '', mode)
+	end
+	tofile(file, fname)
+	return file
+end
 function io.input(file)
-	if _type(file) == 'string' then
-		io_in = _assert(io_open(file))
-	elseif file ~= nil then
-		checkfile(file, 'input')
-		io_in = file
+	if file ~= nil then
+		io_in = setiofile(file, 'input', 'r')
 	end
 	return io_in
 end
 function io.output(file)
-	if _type(file) == 'string' then
-		io_out = _assert(io_open(file, 'w'))
-	elseif file ~= nil then
-		checkfile(file, 'output')
-		io_out = file
+	if file ~= nil then
+		io_out = setiofile(file, 'output', 'w')
 	end
 	return io_out
 end
 function io.read(...)
-	return readfmts(checkfile(io_in, 'read'), ...)
+	return readfmts(iofile(io_in, 'input'), 1, ...)
 end
 function io.write(...)
-	return writeargs(io_out, checkfile(io_out, 'write'), ...)
+	return writeargs(io_out, iofile(io_out, 'output'), 1, ...)
 end
 function io.flush()
-	return io_out
+	return fileflush(iofile(io_out, 'output'))
 end
-function io.lines(fname, ...)
+function io.lines(...)
+	local fname = ...
 	if fname == nil then
-		return filelines(io_in, checkfile(io_in, 'lines'), false, ...)
+		tofile(io_in, 'lines')
+		return filelines(io_in, false, _select(2, ...))
 	end
-	local f, err = io_open(fname)
-	if not f then
-		_error(err)
-	end
-	return filelines(f, fds[f], true, ...)
+	local f = opencheck(checkstr(fname, 1, 'lines', 1), 'r')
+	return filelines(f, true, _select(2, ...)), nil, nil, f
 end
-function io.close(file)
-	return fileclose(file or io_out)
+function io.close(...)
+	local f = ...
+	if _select('#', ...) == 0 then
+		f = io_out
+	end
+	return fileclose(f, tofile(f, 'close'))
 end
 
-function os.getenv(name)
-	return host('getenv', name)
+function os.getenv(...)
+	return host('getenv', checkstr(..., 1, 'getenv', _select('#', ...)))
 end
 function os.clock()
 	return host('clock')
 end
-function os.time(t)
-	_assert(t == nil, 'os.time: a table argument is not supported')
-	return host('time')
+-- Field k of a date table less delta, like getfield in loslib.c. d is used when it's absent, if there is one
+local datefield <const> = function(t, k, d, delta)
+	local v = t[k]
+	local x = tointeger(v)
+	if not x then
+		if v ~= nil then
+			_error("field '" .. k .. "' is not an integer")
+		elseif not d then
+			_error("field '" .. k .. "' missing in date table")
+		end
+		return d
+	end
+	if x >= 0 and x - delta > 0x7fffffff or x < 0 and -0x80000000 + delta > x then
+		_error("field '" .. k .. "' is out-of-bound")
+	end
+	return x - delta
+end
+local datekeys <const> = { 'year', 'month', 'day', 'hour', 'min', 'sec', 'yday', 'wday', 'isdst' }
+-- Days since 1970-01-01 of a date, & back, from Howard Hinnant's chrono algorithms
+local daysfrom <const> = function(y, m, d)
+	if m <= 2 then
+		y = y - 1
+	end
+	local era = y // 400
+	local yoe = y - era * 400
+	local doy = (153 * (m > 2 and m - 3 or m + 9) + 2) // 5 + d - 1
+	return era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468
+end
+local civil <const> = function(z)
+	z = z + 719468
+	local era = z // 146097
+	local doe = z - era * 146097
+	local yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+	local doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+	local mp = (5 * doy + 2) // 153
+	local d = doy - (153 * mp + 2) // 5 + 1
+	local m = mp < 10 and mp + 3 or mp - 9
+	return yoe + era * 400 + (m <= 2 and 1 or 0), m, d
+end
+-- Date table of time t, in UTC or local time, & its offset from UTC in seconds.
+-- nil when the year doesn't fit C's int, like C's struct tm
+local tm <const> = function(t, utc)
+	local off = utc and 0 or host('tzoff', t)
+	local lt = t + off
+	local days = lt // 86400
+	local secs = lt - days * 86400
+	local y, m, d = civil(days)
+	if y - 1900 > 0x7fffffff or y - 1900 < -0x80000000 then
+		return nil
+	end
+	return {
+		year = y, month = m, day = d,
+		hour = secs // 3600, min = secs // 60 % 60, sec = secs % 60,
+		yday = days - daysfrom(y, 1, 1) + 1, wday = (days + 4) % 7 + 1,
+		isdst = not utc and host('isdst', t),
+	}, off
+end
+-- C's mktime: local fields, out of range ones carry into the next, to a time. nil when the year doesn't fit C's int.
+-- year is less 1900 & mon is 0 to 11, as datefield gives them
+local mktime <const> = function(year, mon, mday, hour, min, sec)
+	local months = year * 12 + mon
+	local y, m = months // 12 + 1900, months % 12 + 1
+	local lt = (daysfrom(y, m, 1) + mday - 1) * 86400 + hour * 3600 + min * 60 + sec
+	-- the offset where the time is, found from where it would be in UTC
+	local t = lt - host('tzoff', lt - host('tzoff', lt))
+	local d = tm(t, false)
+	return d and t, d
+end
+-- ISO 8601 week & its year
+local leap <const> = function(y)
+	return y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
+end
+local isoweek <const> = function(d)
+	local wd = (d.wday + 5) % 7 -- monday is 0
+	local year, yday = d.year, d.yday - 1
+	local week = (yday - wd + 10) // 7
+	if week < 1 then
+		year = year - 1
+		week = (yday + (leap(year) and 366 or 365) - wd + 10) // 7
+	elseif week == 53 and yday - wd + 3 >= (leap(year) and 366 or 365) then
+		-- the week is in next year when its thursday is
+		year = year + 1
+		week = 1
+	end
+	return week, year
+end
+local daynames <const> = { 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday' }
+local monthnames <const> = { 'January', 'February', 'March', 'April', 'May', 'June', 'July',
+	'August', 'September', 'October', 'November', 'December' }
+-- n as text, with c in front to make it w long
+local pad <const> = function(n, w, c)
+	local s = n .. ''
+	return string_rep(c, w - #s) .. s
+end
+-- strftime's conversions in the C locale, each a function of date table d, time t, its offset from UTC in seconds,
+-- & whether it's UTC. A string is a format to do instead
+local strfconv <const> = {
+	a = function(d) return string_sub(daynames[d.wday], 1, 3) end,
+	A = function(d) return daynames[d.wday] end,
+	b = function(d) return string_sub(monthnames[d.month], 1, 3) end,
+	B = function(d) return monthnames[d.month] end,
+	c = '%a %b %e %H:%M:%S %Y',
+	C = function(d) return pad(d.year // 100, 2, '0') end,
+	d = function(d) return pad(d.day, 2, '0') end,
+	D = '%m/%d/%y',
+	e = function(d) return pad(d.day, 2, ' ') end,
+	F = '%Y-%m-%d',
+	g = function(d)
+		local _, y = isoweek(d)
+		return pad(y % 100, 2, '0')
+	end,
+	G = function(d)
+		local _, y = isoweek(d)
+		return y .. ''
+	end,
+	H = function(d) return pad(d.hour, 2, '0') end,
+	I = function(d) return pad(d.hour % 12 == 0 and 12 or d.hour % 12, 2, '0') end,
+	j = function(d) return pad(d.yday, 3, '0') end,
+	m = function(d) return pad(d.month, 2, '0') end,
+	M = function(d) return pad(d.min, 2, '0') end,
+	n = function() return '\n' end,
+	p = function(d) return d.hour < 12 and 'AM' or 'PM' end,
+	r = '%I:%M:%S %p',
+	R = '%H:%M',
+	S = function(d) return pad(d.sec, 2, '0') end,
+	t = function() return '\t' end,
+	T = '%H:%M:%S',
+	u = function(d) return (d.wday == 1 and 7 or d.wday - 1) .. '' end,
+	U = function(d) return pad((d.yday + 6 - (d.wday - 1)) // 7, 2, '0') end,
+	V = function(d) return pad(isoweek(d), 2, '0') end,
+	w = function(d) return (d.wday - 1) .. '' end,
+	W = function(d) return pad((d.yday + 6 - (d.wday + 5) % 7) // 7, 2, '0') end,
+	y = function(d) return pad(d.year % 100, 2, '0') end,
+	Y = function(d) return d.year .. '' end,
+	z = function(d, t, off)
+		local m = (off < 0 and -off or off) // 60
+		return (off < 0 and '-' or '+') .. pad(m // 60, 2, '0') .. pad(m % 60, 2, '0')
+	end,
+	Z = function(d, t, off, utc) return utc and 'GMT' or host('tzname', t) end,
+	['%'] = function() return '%' end,
+}
+strfconv.h, strfconv.x, strfconv.X = strfconv.b, strfconv.D, strfconv.T
+-- strftime for date table d. os.date checked the specifiers, E & O modifiers do nothing in this locale
+local function strftime(fmt, d, t, off, utc)
+	return (string_gsub(fmt, '%%[EO]?(.)', function(c)
+		local f = strfconv[c]
+		if _type(f) == 'string' then
+			return strftime(f, d, t, off, utc)
+		end
+		return f(d, t, off, utc)
+	end))
+end
+function os.time(...)
+	local t = ...
+	if t == nil then
+		return host('time')
+	end
+	checkarg('t', t, 1, 'time', false)
+	local year = datefield(t, 'year', nil, 1900)
+	local month = datefield(t, 'month', nil, 1)
+	local day = datefield(t, 'day', nil, 0)
+	local hour = datefield(t, 'hour', 12, 0)
+	local min = datefield(t, 'min', 0, 0)
+	local sec = datefield(t, 'sec', 0, 0)
+	local r, d = mktime(year, month, day, hour, min, sec)
+	if not r then
+		_error('time result cannot be represented in this installation')
+	end
+	-- the fields are set normalized, like C's mktime does
+	for i = 1, #datekeys do
+		local k = datekeys[i]
+		t[k] = d[k]
+	end
+	return r
+end
+-- strftime's conversions, like LUA_STRFTIMEOPTIONS for C99
+local dateconv1 <const> = 'aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%'
+local dateconv2 <const> = {
+	Ec = true, EC = true, Ex = true, EX = true, Ey = true, EY = true,
+	Od = true, Oe = true, OH = true, OI = true, Om = true, OM = true, OS = true,
+	Ou = true, OU = true, OV = true, Ow = true, OW = true, Oy = true,
+}
+function os.date(...)
+	local argc = _select('#', ...)
+	local fmt, t = ...
+	fmt = fmt == nil and '%c' or checkstr(fmt, 1, 'date', argc)
+	t = t == nil and host('time') or checkint(t, 2, 'date', argc)
+	local utc = string_byte(fmt, 1) == 33 -- !
+	local i = utc and 2 or 1
+	local istable = string_sub(fmt, i) == '*t'
+	if not istable then
+		-- each conversion must be one strftime knows
+		while true do
+			local p = string_find(fmt, '%', i, true)
+			if not p then
+				break
+			end
+			local one = string_sub(fmt, p + 1, p + 1)
+			if one ~= '' and string_find(dateconv1, one, 1, true) then
+				i = p + 2
+			elseif dateconv2[string_sub(fmt, p + 1, p + 2)] then
+				i = p + 3
+			else
+				argerr(1, 'date', "invalid conversion specifier '%" .. string_sub(fmt, p + 1) .. "'")
+			end
+		end
+	end
+	local d, off = tm(t, utc)
+	if not d then
+		_error('date result cannot be represented in this installation')
+	end
+	if istable then
+		return d
+	end
+	return strftime(utc and string_sub(fmt, 2) or fmt, d, t, off, utc)
 end
 function os.exit(code)
 	if code == nil or code == true then
@@ -2506,16 +2862,47 @@ function os.exit(code)
 	end
 	host('exit', code)
 end
-function os.remove(name)
-	local r = host('remove', name)
-	if r == true then
-		return true
+function os.remove(...)
+	local name = checkstr(..., 1, 'remove', _select('#', ...))
+	if host('remove', name) == false then
+		return ioerr(name)
 	end
-	return nil, r
+	return true
 end
-
-function os.difftime(t2, t1)
-	return t2 - t1
+function os.rename(...)
+	local argc = _select('#', ...)
+	local from, to = ...
+	from = checkstr(from, 1, 'rename', argc)
+	to = checkstr(to, 2, 'rename', argc)
+	if host('rename', from, to) == false then
+		return ioerr()
+	end
+	return true
+end
+function os.tmpname()
+	local r = host('tmpname')
+	if r == false then
+		_error('unable to generate a unique filename')
+	end
+	return r
+end
+function os.execute(...)
+	local cmd = ...
+	if cmd ~= nil then
+		cmd = checkstr(cmd, 1, 'execute', 1)
+	end
+	local r = host('execute', cmd)
+	if r == false then
+		return ioerr()
+	elseif cmd == nil then
+		return r
+	end
+	return execresult(r)
+end
+function os.difftime(...)
+	local argc = _select('#', ...)
+	local t2, t1 = ...
+	return (checkint(t2, 1, 'difftime', argc) - checkint(t1, 2, 'difftime', argc)) + 0.0
 end
 function os.setlocale(locale)
 	if not locale or locale == '' or locale == 'C' then
@@ -2771,7 +3158,7 @@ end
 -- Each local has its own slot, which keeps its last value after the local goes out of scope.
 -- Before a collect, nil the slots of the running coro's locals that are out of scope, so the collect doesn't reach them.
 -- A captured local's box is left as is, closures still share it
--- Slots no local is named for, like a for loop's state, stay. A frame's pc is after its current op, or for a frame
+-- Slots no local is named for, like a for loop's step & control value, stay. A frame's pc is after its current op, or for a frame
 -- autogc stopped, the op it carries on at, so a local starting at pc counts as in scope too
 local gcslot <const> = _luwa.slot
 function cleardead()
@@ -3658,6 +4045,8 @@ local semerrors <const> = {
 }
 -- by the limit kind, see lcode.lua
 local limitnames <const> = { 'registers (limit is 255)', 'local variables (limit is 200)', 'upvalues (limit is 255)', 'returns (limit is 255)' }
+-- What a syntax error of code 7 says is expected, by its n
+local expectwhat <const> = { 'function arguments', "'=' or 'in'", "<name> or '...'" }
 local compileerror <const> = function(chunk, src, code, line, s, e, tok, n, n2, arg, arg2)
 	if code == 4 then
 		return lexerror(chunk, src, n, s, e)
@@ -3678,6 +4067,8 @@ local compileerror <const> = function(chunk, src, code, line, s, e, tok, n, n2, 
 		elseif code == 6 then
 			msg = 'too many ' .. limitnames[n] .. ' in ' ..
 				(n2 == 0 and 'main function' or 'function at line ' .. n2) .. ' near ' .. near
+		elseif code == 7 then
+			msg = expectwhat[n] .. ' expected near ' .. near
 		else
 			msg = 'syntax error near ' .. near
 		end
@@ -3967,7 +4358,14 @@ local _load <const> = function(src, name, mode, env)
 	return fn
 end
 -- load(s, name, mode, nil) gives nil as env, load(s, name, mode) gives _ENV
+-- Lua code can't load with mode B, fixed buffers are for C
+local checkloadmode <const> = function(mode, n, fname)
+	if _type(mode) == 'string' and string_find(mode, 'B', 1, true) then
+		argerr(n, fname, 'invalid mode')
+	end
+end
 function load(src, name, mode, ...)
+	checkloadmode(mode, 3, 'load')
 	local env = ...
 	if _select('#', ...) == 0 then
 		env = _ENV
@@ -3975,6 +4373,7 @@ function load(src, name, mode, ...)
 	return _load(src, name, mode, env)
 end
 local _loadfile <const> = function(fname, mode, env)
+	checkloadmode(mode, 2, 'loadfile')
 	local file, err
 	if fname == nil then
 		file = io_in
@@ -3984,9 +4383,16 @@ local _loadfile <const> = function(fname, mode, env)
 			return nil, 'cannot open ' .. err
 		end
 	end
-	local src = file:read('a')
+	local src, rerr = file:read('a')
 	if fname ~= nil then
 		file:close()
+	end
+	if not src then
+		return nil, 'cannot read ' .. (fname or 'stdin') .. ': ' .. rerr
+	end
+	-- skip a UTF-8 byte order mark
+	if string_sub(src, 1, 3) == '\xEF\xBB\xBF' then
+		src = string_sub(src, 4)
 	end
 	-- skip a first line starting with #, like a #! line. As a comment, so line numbers stay the same.
 	-- A binary chunk can follow it, then the line is cut
@@ -3998,11 +4404,18 @@ local _loadfile <const> = function(fname, mode, env)
 			src = '--' .. src
 		end
 	end
-	return _load(src, fname and '@' .. fname or '=stdin', mode, env == nil and _ENV or env)
+	return _load(src, fname and '@' .. fname or '=stdin', mode, env)
 end
-loadfile = _loadfile
+-- loadfile(f, mode, nil) gives nil as env, loadfile(f, mode) gives _ENV
+function loadfile(fname, mode, ...)
+	local env = ...
+	if _select('#', ...) == 0 then
+		env = _ENV
+	end
+	return _loadfile(fname, mode, env)
+end
 function dofile(fname)
-	local f = _assert(_loadfile(fname))
+	local f = _assert(_loadfile(fname, nil, _ENV))
 	return f()
 end
 
@@ -4067,7 +4480,7 @@ local searchers = {
 		if not fname then
 			return err
 		end
-		local f, err = _loadfile(fname)
+		local f, err = _loadfile(fname, nil, _ENV)
 		if not f then
 			_error("error loading module '" .. name .. "' from file '" .. fname .. "':\n\t" .. err)
 		end
