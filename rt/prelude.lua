@@ -3331,7 +3331,7 @@ function tbcunwind(msg, depth)
 	end
 	return msg
 end
--- Close all of co's variables, for coroutine.wrap after an error & coroutine.close
+-- Close all of co's variables, giving false & the last error from a __close, else true & msg
 local tbccloseall <const> = function(co, msg)
 	local l = tbclist(co)
 	local ok = true
@@ -3344,12 +3344,54 @@ local tbccloseall <const> = function(co, msg)
 	end
 	return ok, msg
 end
--- An error in a wrapped coroutine closes its variables, then goes on to the caller
+local corodetach <const>, coroexit <const>, cororeset <const>, clua <const> =
+	_luwa.corodetach, _luwa.coroexit, _luwa.cororeset, _luwa.clua
+-- The running coro closes its variables & ends. err is the error that killed it, nil if none.
+-- Its resume returns true, or false & the last error from a __close, else err
+local closeself <const> = function(err)
+	local co = co_running()
+	local caller = corodetach(co)
+	local ok, msg = tbccloseall(co, err)
+	ok = ok and err == nil
+	if caller == nil then
+		-- a __close closed it again, the first close goes on
+		if ok then
+			return true
+		end
+		return false, msg
+	end
+	return coroexit(caller, ok, msg)
+end
+-- Close co, which isn't running. Like C Lua, it runs its own __close: its stack starts over with closeself.
+-- A closing coro has no caller, so resume's limit doesn't see closes inside __close of closes:
+-- closedepth counts them, like C Lua's limit of 200 C calls
+local closedepth = 0
+local closeother <const> = function(co)
+	if closedepth >= 200 and clua() then
+		_error('C stack overflow')
+	end
+	local err = cororeset(co, closeself)
+	closedepth = closedepth + 1
+	local ok, msg = co_resume(co, err)
+	closedepth = closedepth - 1
+	if ok then
+		return true
+	end
+	return false, msg
+end
+-- An error in a wrapped coroutine closes its variables, then goes on to the caller.
+-- Only when it died: resuming it while it runs fails too
 local wrapret <const> = function(c, ok, ...)
 	if ok then
 		return ...
 	end
-	local _, e = tbccloseall(c, (...))
+	local e = ...
+	if co_status(c) == 'dead' then
+		local ok2, e2 = closeother(c)
+		if not ok2 then
+			e = e2
+		end
+	end
 	return rawerror(e)
 end
 function coroutine.wrap(...)
@@ -3362,41 +3404,27 @@ function coroutine.wrap(...)
 		return wrapret(c, co_resume(c, ...))
 	end
 end
-local corokill <const>, coroexit <const>, clua <const> = _luwa.corokill, _luwa.coroexit, _luwa.clua
 -- Closes co's variables & leaves it dead. With no co it's the running one, which then ends:
 -- its resume returns true, or false & the error from a __close
-local closedepth = 0
 function coroutine.close(...)
 	local co = ...
-	local cur, ismain = co_running()
+	local cur = co_running()
 	if _select('#', ...) == 0 then
 		co = cur
 	elseif _type(co) ~= 'thread' then
 		_error("bad argument #1 to 'close' (coroutine expected)")
 	end
 	if co == cur then
-		if ismain then
+		-- not running()'s 2nd result, a closing coro has no caller either
+		if co == co_main then
 			_error('cannot close main thread')
 		end
-		local _, caller = corokill(co)
-		local ok, msg = tbccloseall(co, nil)
-		return coroexit(caller, ok, msg)
+		return closeself(nil)
 	end
 	if co_status(co) == 'normal' then
 		_error('cannot close a normal coroutine')
 	end
-	-- closes inside __close of closes, like C Lua's limit of 200 C calls
-	if closedepth >= 200 and clua() then
-		_error('C stack overflow')
-	end
-	local err = corokill(co)
-	closedepth = closedepth + 1
-	local ok, msg = tbccloseall(co, err)
-	closedepth = closedepth - 1
-	if ok and err == nil then
-		return true
-	end
-	return false, msg
+	return closeother(co)
 end
 
 -- Called by the Error mop: kind of operation & its operands. Raises the error like C Lua words it.
