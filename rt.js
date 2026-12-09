@@ -39,6 +39,62 @@ async function rtwathen(ab) {
 	return ffi;
 }
 
+// Writes each JIT module to dir as jit1.wasm, jit2.wasm .. & a line in dir/index.tsv for each JIT'd function in it:
+// module file, export (f0, f1 ..), function index, code size in bytes, name (source:line, see JITNames).
+// scripts/jitdump.js reads them
+class JITDump {
+	constructor(dir) {
+		this.fs = process.getBuiltinModule('node:fs');
+		this.dir = dir;
+		this.fs.mkdirSync(dir, { recursive: true });
+		this.fs.writeFileSync(`${dir}/index.tsv`, 'file\texport\tindex\tbytes\tname\n');
+		this.n = 0;
+	}
+	// The module's file name
+	write(code, fns, ok, names) {
+		const file = `jit${++this.n}.wasm`;
+		this.fs.writeFileSync(`${this.dir}/${file}`, code);
+		const sizes = JITDump.bodysizes(code);
+		// the JIT'd functions are the last ones in the code section
+		const at = sizes.length - fns.length;
+		let lines = '';
+		for (let i = 0; i < fns.length; i++) {
+			if (!ok[i]) continue;
+			const idx = names ? names.first + i : '?';
+			lines += `${file}\tf${i}\t${idx}\t${sizes[at + i]}\t${names ? names.of(fns[i]) : '?'}\n`;
+		}
+		this.fs.appendFileSync(`${this.dir}/index.tsv`, lines);
+		return `${this.dir}/${file}`;
+	}
+	// The size of each function body in a module's code section
+	static bodysizes(code) {
+		let p = 8;
+		const uleb = () => {
+			let r = 0, s = 0, b;
+			do {
+				b = code[p++];
+				r += (b & 127) * 2 ** s;
+				s += 7;
+			} while (b & 128);
+			return r;
+		};
+		while (p < code.length) {
+			const id = code[p++], len = uleb(), end = p + len;
+			if (id === 10) {
+				const sizes = [];
+				for (let n = uleb(); n > 0; n--) {
+					const size = uleb();
+					sizes.push(size);
+					p += size;
+				}
+				return sizes;
+			}
+			p = end;
+		}
+		return [];
+	}
+}
+
 // The JIT. rt.wasm joins the code for a batch of hot functions into a module
 // in its memory (rt/jit.lua), this compiles it & gives each function its code
 class JIT {
@@ -63,11 +119,13 @@ class JIT {
 		let code = new Uint8Array(m.jitmem.buffer, start, len);
 		// naming reads strings, which go through the same memory
 		if (this.names) code = this.names.add(code.slice(), fns, ok);
+		// written before compiling, so a module that fails to compile is there to look at
+		const file = JIT.dump && JIT.dump.write(code, fns, ok, this.names);
 		try {
 			inst = new WebAssembly.Instance(new WebAssembly.Module(code), this.imports);
 		} catch (e) {
 			// a bug in the JIT. Keep interpreting
-			console.error('jit:', e.message);
+			console.error('jit:', e.message, file ? `(${file})` : '');
 			return;
 		}
 		if (JIT.time) {
@@ -89,8 +147,10 @@ class JIT {
 		{ join: 0, compile: 0, fns: 0, bytes: 0, no: [], seen: new Map() } : null;
 	// LUWA_JITNAMES=1, or running under node's --cpu-prof or --prof, gives JIT modules a name section,
 	// so profiles show each JIT'd function as source:line & the rt funcs copied into the module by name
-	static names = isnode && !!(process.env.LUWA_JITNAMES || process.env.LUWA_JITTIME ||
+	static names = isnode && !!(process.env.LUWA_JITNAMES || process.env.LUWA_JITTIME || process.env.LUWA_JITDUMP ||
 		process.execArgv.some(a => a === '--cpu-prof' || a === '--prof'));
+	// LUWA_JITDUMP=dir writes each JIT module to dir, see JITDump
+	static dump = isnode && process.env.LUWA_JITDUMP ? new JITDump(process.env.LUWA_JITDUMP) : null;
 }
 if (JIT.time) process.on('exit', () => {
 	const t = JIT.time;
@@ -107,7 +167,14 @@ class JITNames {
 		const sec = WebAssembly.Module.customSections(rtmod, 'luwa.jitnames')[0];
 		const lines = new TextDecoder().decode(sec).split('\n');
 		const [own, first] = lines[0].split(' ').map(Number);
-		this.own = lines.slice(1).map((name, i) => [own + i, 'jit/' + name]);
+		// the copied rt funcs, then the imported ones as index & name
+		this.own = lines.slice(1, 1 + first - own).map((name, i) => [own + i, 'jit/' + name]);
+		for (const l of lines.slice(1 + first - own)) {
+			const sp = l.indexOf(' ');
+			this.own.push([+l.slice(0, sp), l.slice(sp + 1)]);
+		}
+		// the name section lists funcs by index
+		this.own.sort((a, b) => a[0] - b[0]);
 		this.first = first;
 		this.enc = new TextEncoder();
 		// prelude functions have no info, they get a name from where they are in _ENV, once env is set
