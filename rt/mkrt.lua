@@ -94,10 +94,22 @@ for _, name in ipairs{ 'alloc', 'obj', 'util', 'stack', '_table', '_string', '_f
 	M.namefuncs(name .. '.', require(name))
 end
 -- Names for JIT modules, which rt.js adds as a name section when profiling. The first line is the index of
--- the first copied rt func & of the first JIT'd function, then a line per copied rt func
+-- the first copied rt func & of the first JIT'd function, then a line per copied rt func,
+-- then a line per imported rt func: its index & name
 local jitnames = { jm.fid .. ' ' .. jit.nfuncs }
 for i, fu in ipairs(jm._func) do
 	jitnames[#jitnames+1] = fu.fn.name or M.funcwhere(fu.fn) or 'jit.own' .. i
+end
+local impobj = {}
+for obj, imp in pairs(externs) do
+	impobj[imp] = obj
+end
+for _, imp in ipairs(jm._import) do
+	if imp.ty == 0 then
+		local obj = impobj[imp]
+		-- obj is nil for rt.wasm's own imports, like random
+		jitnames[#jitnames+1] = jm.ids[imp] .. ' ' .. (obj and (obj.name or M.funcwhere(obj)) or 'rt.' .. imp.f)
+	end
 end
 mod:custom('luwa.jitnames', table.concat(jitnames, '\n'))
 local chunks = mod:compile()
