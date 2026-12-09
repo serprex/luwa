@@ -241,6 +241,7 @@ local microTypeToWasmTypeTable = {
 	tbl = R.tbl,
 	-- only for registers, microbc has no such type
 	vals = R.vals,
+	bytes = R.bytes,
 }
 local function microTypeToWasmType(mty)
 	if mty then
@@ -523,11 +524,12 @@ defMop('SetBox', function(mop, ctx)
 	end)
 end)
 local objconst = { [NIL] = lnil, [FALSE] = lfalse, [TRUE] = ltrue }
--- The sets of types microbc's tops name, as bits: 1 int, 2 float, 4 nil, 8 false, 16 others (see jit.lua's TI & co)
-local factset = { i64 = 1, f64 = 2, ['*'] = 31, tru = 19, fal = 12, ['nil'] = 4, nonnil = 27 }
+-- The sets of types microbc's tops name, as bits: 1 int, 2 float, 4 nil, 8 false, 16 string, 32 others
+-- (see jit.lua's TI & co)
+local factset = { i64 = 1, f64 = 2, ['*'] = 63, tru = 51, fal = 12, ['nil'] = 4, nonnil = 59, str = 16 }
 -- What the JIT's types pass can know of object x pushed: a set of types, 0 when it's anything.
 -- Numbers as objects are 3, as 1 & 2 are for unboxed ones
-local objfacts = { [NIL] = 4, [FALSE] = 8, [TRUE] = 16 }
+local objfacts = { [NIL] = 4, [FALSE] = 8, [TRUE] = 32 }
 local function factsof(x)
 	local m = microbc.mops
 	local t = 0
@@ -540,15 +542,17 @@ local function factsof(x)
 	elseif x.op == m.Select then
 		local a, b = factsof(x[2]), factsof(x[3])
 		t = a ~= 0 and b ~= 0 and a | b or 0
-	elseif x.op == m.MakeClosure or x.out == 'str' or x.out == 'tbl' then
+	elseif x.out == 'str' then
 		t = 16
+	elseif x.op == m.MakeClosure or x.out == 'tbl' then
+		t = 32
 	elseif x.out == 'int' or x.out == 'float' then
 		t = 3
 	end
 	if t == 1 or t == 2 then
 		t = 3
 	end
-	return t == 31 and 0 or t
+	return t == 63 and 0 or t
 end
 defEmit('Obj', function(f, mop)
 	assert(objconst[mop[1]], 'Obj: unknown constant')(f)
@@ -1359,6 +1363,20 @@ defEmit('Str', function(f, mop)
 	f:loadg(assert(GS[mop[1]], 'Str: string missing from rt statics'))
 end)
 callmop('ObjMetalessEq', _obj.eq)
+-- x == k for a string k: no __eq, as k isn't a table
+defEmit('StrEq', {'obj', 'str'}, function(f, mop, ctx, x, k)
+	f:store(k)
+	f:tee(x)
+	f:reftest(M.ref(str))
+	f:iff(i32, function()
+		f:load(x)
+		f:refcast(R.str)
+		f:load(k)
+		f:call(_obj.streq)
+	end, function()
+		f:i32(0)
+	end)
+end)
 defEmit('IsNull', function(f) f:refisnull() end)
 defEmit('ForStep', function(f, mop, ctx)
 	if ctx.hooked then
@@ -1411,6 +1429,8 @@ callmop('IdxWalk', frame.idxget)
 callmop('NewIdxWalk', frame.idxset)
 callmop('IdxWalkI', frame.idxgeti)
 callmop('NewIdxWalkI', frame.idxseti)
+callmop('IdxWalkS', frame.idxgets)
+callmop('NewIdxWalkS', frame.idxsets)
 callmop('StrConcat', _string.strconcat)
 callmop('StrSub', _string.substr)
 callmop('StrFind', require('stdstr').findw)
@@ -2662,8 +2682,8 @@ local function jitpieces(jm)
 			end
 		end)
 		oplen[op] = len
-		-- typed versions: the pattern packed 5 bits a type, the set of types it takes (see jit.lua's TI & co),
-		-- the pops' types first (top first), then the local's at bit 15 & the const's at bit 20.
+		-- typed versions: the pattern packed 6 bits a type, the set of types it takes (see jit.lua's TI & co),
+		-- the pops' types first (top first), then the local's at bit 18 & the const's at bit 24.
 		-- They have to use the stack like the op does, so they fit in its place
 		local tys = factset
 		if tgens[op] then
@@ -2678,10 +2698,11 @@ local function jitpieces(jm)
 				assert(vp.need == p.need and vp.top == p.top and (vp.fall == p.fall or not vp.fall),
 					'typed op uses the stack unlike its op')
 				-- all 5 anything to start with
-				local pat = (1 << 25) - 1
+				local pat = (1 << 30) - 1
 				local function setpat(j, t)
-					pat = pat & ~(31 << 5 * j) | assert(tys[t]) << 5 * j
+					pat = pat & ~(63 << 6 * j) | assert(tys[t]) << 6 * j
 				end
+				assert(#v.pat <= 3, 'typed op looks at more than 3 pops')
 				for j, t in ipairs(v.pat) do
 					setpat(j - 1, t)
 				end
