@@ -1093,12 +1093,24 @@ local tblnext = func(R.tbl, V, { V, V }, function(f, tab, key)
 	f:refnull(M.heap.eq)
 end)
 
+-- The value of the pair tblnextk gave last
+local nextv = M.global(V, true)
+-- tblnext's key, & its value to nextv
+local tblnextk = func(R.tbl, V, V, function(f, tab, key)
+	f:load(tab)
+	f:load(key)
+	f:call(tblnext)
+	f:storeg(nextv)
+end)
+
 return {
 	tblget = tblget,
 	tblgeti = tblgeti,
 	tblset = tblset,
 	tbllen = tbllen,
 	tblnext = tblnext,
+	tblnextk = tblnextk,
+	nextv = nextv,
 	tblappend = tblappend,
 	eqi64 = eqi64,
 	MCN = MCN,

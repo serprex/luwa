@@ -650,6 +650,28 @@ mkMop('MatchCap', {
 	arg = {'i32'},
 	out = 'obj',
 })
+-- _luwa.capture(i, si, e) (stdstr's capturew): the capture, nil for a bad index, false when it's unfinished
+mkMop('Capture', {
+	alloc = true,
+	arg = {'i32', 'i32', 'i32'},
+	out = 'obj',
+})
+-- The metatable debug.getmetatable gives (frame.getmeta)
+mkMop('GetMeta', {
+	stmt = true,
+	arg = {'obj'},
+	out = 'obj',
+})
+-- next(t, k)'s key, nil past the last & when k isn't in t. NextVal is then its value, or k when k isn't in t
+mkMop('TblNext', {
+	stmt = true,
+	arg = {'tbl', 'obj'},
+	out = 'obj',
+})
+mkMop('NextVal', {
+	stmt = true,
+	out = 'obj',
+})
 -- t[i] without metamethods. Nothing in an op changes tables before it reads, so it's pure
 local TblGetI = mkMop('TblGetI', {
 	arg = {'tbl', 'i64'},
@@ -1974,6 +1996,46 @@ builtin('_gmstep', {
 							b:If(Eq(r, Int(0)), function(b) A.ret(b, {}) end, A.bail)
 						end)
 					end, A.bail)
+				end)
+			end},
+		}, A.bail)
+	end,
+})
+builtin('debug_getmetatable', {
+	res = '*',
+	inline = { 1 },
+	body = function(b, A)
+		A.ret(b, { b:GetMeta(A.arg(0)) })
+	end,
+})
+-- _luwa.capture(i, si, e) with ints fitting an i31
+builtin('_capture', {
+	res = '*',
+	inline = { 3 },
+	body = function(b, A)
+		b:Typeck({A.arg(0), A.arg(1), A.arg(2)}, {
+			{types.int, types.int, types.int, function(b, i, si, e)
+				-- an int struct reads as -2^31 & bails
+				local i0, s0, e0 = LoadInt31(i), LoadInt31(si), LoadInt31(e)
+				b:If(And(And(Lt(Int(-0x80000000), i0), Lt(Int(-0x80000000), s0)), Lt(Int(-0x80000000), e0)),
+					function(b) A.ret(b, { b:Capture(i0, s0, e0) }) end,
+					A.bail)
+			end},
+		}, A.bail)
+	end,
+})
+-- next(t) & next(t, k) of a table t & a k in it
+builtin('next', {
+	inline = { 1, 2 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.tbl, function(b, t)
+				local k = b:TblNext(t, A.arg(1))
+				local v = b:NextVal()
+				b:If(IsNull(k), function(b)
+					b:If(IsNull(v), function(b) A.ret(b, {}) end, A.bail)
+				end, function(b)
+					A.ret(b, { k, v })
 				end)
 			end},
 		}, A.bail)
