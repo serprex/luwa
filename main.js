@@ -29,7 +29,10 @@ rt().then(async runt => {
 				pending = pending.then(async () => {
 					const line = runt.newstr(ioline.replace(/^\s*=/, 'return '));
 					try {
-						console.log(await runt.eval(env, line));
+						const v = await runt.eval(env, line);
+						// io.write's output without a newline is still in stdout's buffer
+						runt.io.files[1].flush();
+						console.log(v);
 					} catch (e) {
 						console.log(e);
 					}
