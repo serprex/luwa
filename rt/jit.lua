@@ -6463,9 +6463,84 @@ local jitend = func(i32, function(f)
 	f:sub()
 end)
 
+-- rt.js moves string bytes in bulk through memory past the image, where jitbegin writes modules.
+-- It's free between JIT flushes, so each use overwrites the last
+
+-- Make room for n bytes past the image, returns where they go
+local memroom = func(i32, i32, function(f, n)
+	f:i32(L.out)
+	f:storeg(gpos)
+	f:load(n)
+	f:call(room)
+	f:i32(L.out)
+end)
+-- Copy a string's bytes past the image, returns where they are
+local strtomem = func(V, i32, function(f, s)
+	local b = f:locals(R.bytes)
+	local n, i = f:locals(i32, 2)
+	f:load(s)
+	f:refcast(R.str)
+	f:structget(alloc.str, 'bytes')
+	f:tee(b)
+	f:arraylen()
+	f:tee(n)
+	f:call(memroom)
+	f:drop()
+	f:block(function(done)
+		f:loop(function(again)
+			f:load(i)
+			f:load(n)
+			f:geu()
+			f:brif(done)
+			f:load(i)
+			f:load(b)
+			f:load(i)
+			f:arrayget(bytes, false)
+			f:i32store8(L.out)
+			f:load(i)
+			f:i32(1)
+			f:add()
+			f:store(i)
+			f:br(again)
+		end)
+	end)
+	f:i32(L.out)
+end)
+-- A new string of the n bytes past the image
+local memtostr = func(i32, M.ref(alloc.str), function(f, n)
+	local b = f:locals(R.bytes)
+	local i = f:locals(i32)
+	f:load(n)
+	f:arraynewdefault(bytes)
+	f:store(b)
+	f:block(function(done)
+		f:loop(function(again)
+			f:load(i)
+			f:load(n)
+			f:geu()
+			f:brif(done)
+			f:load(b)
+			f:load(i)
+			f:load(i)
+			f:i32load8u(L.out)
+			f:arrayset(bytes)
+			f:load(i)
+			f:i32(1)
+			f:add()
+			f:store(i)
+			f:br(again)
+		end)
+	end)
+	f:load(b)
+	f:call(alloc.strfrombytes)
+end)
+
 return {
 	mem = mem,
 	image = image,
+	memroom = memroom,
+	strtomem = strtomem,
+	memtostr = memtostr,
 	jitbegin = jitbegin,
 	jitbody = jitbody,
 	jitend = jitend,
