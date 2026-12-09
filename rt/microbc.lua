@@ -1229,6 +1229,24 @@ for _, v in ipairs{ {bc.CmpEq, PushBool}, {bc.JifEq, JumpIf}, {bc.JifNotEq, Jump
 			v[2](b, Eq(x, y))
 		end)
 	end
+	-- an int & any object, like a compare with an int constant. Only a float needs obj.eq, anything else isn't equal
+	for _, intx in ipairs{ true, false } do
+		top(v[1], intx and { '*', I } or { I, '*' }, function(b)
+			local y, x
+			if intx then
+				y = b:Pop()
+				x = b:PopN(I)
+			else
+				y = b:PopN(I)
+				x = b:Pop()
+			end
+			local i, o = intx and x or y, intx and y or x
+			b:Typeck({o}, {
+				{types.int, function(b, o) v[2](b, Eq(i, LoadInt(o))) end},
+				{types.float, function(b, o) v[2](b, ObjMetalessEq(NumObj(b, i), o)) end},
+			}, function(b) v[2](b, Int(0)) end)
+		end)
+	end
 end
 
 op(bc.IsNil, function(b) b:Push(Select(IsNull(b:Pop()), True(), False())) end)
