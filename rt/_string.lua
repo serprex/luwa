@@ -188,6 +188,80 @@ local numtostr = M.func(V, M.ref(str), function(f, x)
 	end)
 end)
 
+-- strjoin[n] for n from 2 to CONCATMAX: a new string of its n string params joined, one copy of each
+local strjoin = {}
+for n = 2, alloc.CONCATMAX do
+	local sig = {}
+	for i = 1, n do
+		sig[i] = R.str
+	end
+	sig[n + 1] = M.ref(str)
+	sig[n + 2] = function(f, ...)
+		local ps = { ... }
+		local nb = f:locals(R.bytes)
+		local at = f:locals(i32)
+		f:i32(0)
+		for i = 1, n do
+			f:load(ps[i])
+			f:structget(str, 'bytes')
+			f:arraylen()
+			f:add()
+		end
+		f:arraynewdefault(bytes)
+		f:store(nb)
+		for i = 1, n do
+			f:load(nb)
+			f:load(at)
+			f:load(ps[i])
+			f:structget(str, 'bytes')
+			f:i32(0)
+			f:load(ps[i])
+			f:structget(str, 'bytes')
+			f:arraylen()
+			f:arraycopy(bytes, bytes)
+			if i < n then
+				f:load(at)
+				f:load(ps[i])
+				f:structget(str, 'bytes')
+				f:arraylen()
+				f:add()
+				f:store(at)
+			end
+		end
+		f:load(nb)
+		f:call(alloc.strfrombytes)
+	end
+	strjoin[n] = M.func(table.unpack(sig))
+end
+
+-- A string as itself, a number as a string, else null
+local strof = M.func(V, M.refnull(str), function(f, x)
+	local t = f:locals(i32)
+	f:load(x)
+	f:call(alloc.typeof)
+	f:tee(t)
+	f:i32(alloc.types.str)
+	f:eq()
+	f:iff(function()
+		f:load(x)
+		f:refcast(R.str)
+		f:ret()
+	end)
+	f:load(t)
+	f:i32(alloc.types.int)
+	f:eq()
+	f:load(t)
+	f:i32(alloc.types.float)
+	f:eq()
+	f:bor()
+	f:iff(M.refnull(str), function()
+		f:load(x)
+		f:call(numtostr)
+	end, function()
+		f:refnull(str)
+	end)
+end)
+
 -- The 256 one byte strings, made & interned at start (see env's genesis).
 -- string.sub returns these, so comparing one to a constant is a ref compare
 local onebyte = M.global(M.refnull(alloc.vals), true)
@@ -246,6 +320,8 @@ return {
 	strcmp = strcmp,
 	strconcat = strconcat,
 	numtostr = numtostr,
+	strjoin = strjoin,
+	strof = strof,
 	onebyte = onebyte,
 	substr = substr,
 }

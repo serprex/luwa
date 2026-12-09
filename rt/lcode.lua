@@ -241,6 +241,8 @@ local fsfields = {
 	-- where the last 2 ops start, for the peepholes in emitop
 	{ 'lastop', i32 },
 	{ 'prevop', i32 },
+	-- where the last ConcatN is, 0 for none, see emitop
+	{ 'concatn', i32 },
 	-- values given to ops, any may be a jump target: a byte per value
 	{ 'targets', R.bytes },
 	-- where each op that can jump is, & where the op before it is, for thread
@@ -445,10 +447,149 @@ local fusejifnot = {
 	[bc.CmpLt] = bc.JifNotLt, [bc.CmpLe] = bc.JifNotLe, [bc.CmpGt] = bc.JifNotGt, [bc.CmpGe] = bc.JifNotGe,
 	[bc.CmpEq] = bc.JifNotEq,
 }
+-- A Concat right after a Concat is a chain, like a .. b .. c. The 1st becomes ConcatN 3 & a Concat, & each Concat
+-- after that adds 1 to ConcatN's count. ConcatN's 2nd arg is the pc after its Concats, where it jumps when it
+-- joined them. Not when code jumps to the Concat. Once a ConcatN has CONCATMAX values the next Concat stays,
+-- & a Concat after that starts a new ConcatN
+local concatchain = func(void, function(f)
+	local last, len, cn, n = f:locals(i32, 4)
+	fget(f, 'lastop')
+	f:store(last)
+	pc(f)
+	f:tee(len)
+	f:load(last)
+	f:i32(1)
+	f:add()
+	f:ne()
+	f:iff(function() f:ret() end)
+	f:load(len)
+	f:call(ismarked)
+	f:iff(function() f:ret() end)
+	f:load(last)
+	f:call(bcat)
+	f:i32(bc.Concat)
+	f:ne()
+	f:iff(function() f:ret() end)
+	local function rdcount()
+		for k = 0, 3 do
+			f:load(cn)
+			f:i32(k + 1)
+			f:add()
+			f:call(bcat)
+			if k > 0 then
+				f:i32(k * 8)
+				f:shl()
+				f:bor()
+			end
+		end
+	end
+	-- the 4 bytes at+off..at+off+3 set to v
+	local function wr(at, off, v)
+		for k = 0, 3 do
+			at()
+			f:i32(off + k)
+			f:add()
+			v()
+			if k > 0 then
+				f:i32(k * 8)
+				f:shru()
+			end
+			f:call(bcput)
+		end
+	end
+	-- ConcatN at at gets n & the pc after its n - 1 Concats
+	local function wrargs(at)
+		wr(at, 1, function() f:load(n) end)
+		wr(at, 5, function()
+			at()
+			f:load(n)
+			f:add()
+			f:i32(8)
+			f:add()
+		end)
+	end
+	-- the last Concat ends the chain after a ConcatN: its count goes up
+	fget(f, 'concatn')
+	f:tee(cn)
+	f:iff(function()
+		f:load(cn)
+		f:call(bcat)
+		f:i32(bc.ConcatN)
+		f:eq()
+		f:iff(function()
+			rdcount()
+			f:tee(n)
+			f:load(cn)
+			f:add()
+			f:i32(8)
+			f:add()
+			f:load(len)
+			f:eq()
+			f:iff(function()
+				f:load(n)
+				f:i32(alloc.CONCATMAX)
+				f:geu()
+				f:iff(function() f:ret() end)
+				f:load(n)
+				f:i32(1)
+				f:add()
+				f:store(n)
+				wrargs(function() f:load(cn) end)
+				f:ret()
+			end)
+		end)
+	end)
+	-- ConcatN 3 goes where the 1st Concat was, & it moves 9 bytes up with its operand names
+	ifpass2(f, function()
+		fget(f, 'opnames')
+		f:load(last)
+		f:i32(10)
+		f:add()
+		f:refi31()
+		fget(f, 'opnames')
+		f:load(len)
+		f:refi31()
+		f:call(tblget)
+		f:call(tblset)
+		fget(f, 'opnames')
+		f:load(len)
+		f:refi31()
+		f:refnull(M.heap.eq)
+		f:call(tblset)
+	end)
+	for _ = 1, 9 do
+		fget(f, 'bc')
+		f:i32(0)
+		f:call(bbpush)
+	end
+	f:load(last)
+	f:i32(bc.ConcatN)
+	f:call(bcput)
+	f:i32(3)
+	f:store(n)
+	wrargs(function() f:load(last) end)
+	f:load(last)
+	f:i32(9)
+	f:add()
+	f:i32(bc.Concat)
+	f:call(bcput)
+	fset(f, 'concatn', function() f:load(last) end)
+	fset(f, 'lastop', function()
+		f:load(last)
+		f:i32(9)
+		f:add()
+	end)
+end)
 -- Add op. LoadNil then CmpEq is IsNil, & with a Jif or JifNot after that JifNil or JifNotNil. Not then JifNot is Jif. A compare then a jump turns the compare into a fused op, the jump
 -- stays for when a metamethod's result comes back. Not when code jumps to the jump
 local emitop = func(i32, void, function(f, op)
 	local last, len, b = f:locals(i32, 3)
+	f:load(op)
+	f:i32(bc.Concat)
+	f:eq()
+	f:iff(function()
+		f:call(concatchain)
+	end)
 	f:block(function(done)
 		f:loop(function(retry)
 			fget(f, 'lastop')
