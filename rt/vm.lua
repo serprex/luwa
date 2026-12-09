@@ -644,6 +644,15 @@ numop('Abs', 'abs')
 numop('Sqrt', 'sqrt')
 callmop('SetMeta', require('gc').setmeta)
 numop('Floor', 'floor')
+callmop('Sin', rt.sin)
+callmop('Cos', rt.cos)
+callmop('Tan', rt.tan)
+callmop('Asin', rt.asin)
+callmop('Acos', rt.acos)
+callmop('Atan', rt.atan)
+callmop('Atan2', rt.atan2)
+callmop('Exp', rt.exp)
+callmop('Log', rt.log)
 numop('Ceil', 'ceil')
 defEmit('FltFitsInt', {'f64'}, function(f, mop, ctx, x)
 	f:tee(x)
@@ -1432,6 +1441,8 @@ callmop('NewIdxWalkI', frame.idxseti)
 callmop('IdxWalkS', frame.idxgets)
 callmop('NewIdxWalkS', frame.idxsets)
 callmop('StrConcat', _string.strconcat)
+callmop('StrOf', _string.strof)
+defEmit('StrJoin', function(f, mop) f:call(_string.strjoin[#mop]) end)
 callmop('StrSub', _string.substr)
 callmop('StrFind', require('stdstr').findw)
 callmop('StrMatch', require('stdstr').matchw)
@@ -1449,6 +1460,7 @@ callmop('MakeClosure', frame.makeclosure)
 callmop('VargPushN', frame.loadvarg)
 callmop('AppendN', frame.appendn)
 callmop('AppendVarg', frame.appendvarg)
+callmop('ConcatN', frame.concatn)
 callmop('VargCount', frame.vargc)
 defEmit('IdxSelf', function(f) f:loadg(frame.idxself) end)
 defEmit('IdxCalls', function(f) f:loadg(frame.idxcall) end)
@@ -1867,6 +1879,8 @@ defMop('Syscall', function(mop, ctx)
 			math_exp = { err = stdmath.math_exp },
 			math_log = { err = stdmath.math_log },
 			math_atan = { err = stdmath.math_atan },
+			math_max = { err = stdmath.math_max },
+			math_min = { err = stdmath.math_min },
 			_fn_set_localc = std.fn_set_localc,
 			_fn_set_paramc = std.fn_set_paramc,
 			_fn_set_isdotdotdot = std.fn_set_isdotdotdot,
@@ -1884,6 +1898,7 @@ defMop('Syscall', function(mop, ctx)
 			_reinterp = std.reinterp,
 			_host = std.host,
 			table_unpack = { err = std.table_unpack },
+			table_insert = { err = std.table_insert },
 			_lex = std.lexgen,
 			_compile = std.compile,
 			_strmap = stdstr.strmap,
@@ -2570,6 +2585,13 @@ local function jitpieces(jm)
 			end
 		end
 	end
+	-- ConcatN of n values for JIT'd code, see concatns below
+	local cblks, cgens = {}, {}
+	for n = 2, alloc.CONCATMAX do
+		local blk, err = microbc.concatn(n)
+		assert(not err, err)
+		cblks[n], cgens[n] = blk, genOp(ctx, ops.ConcatN, blk)
+	end
 	-- builtins inlined at calls, see microbc's builtins: igens[bi][argc][retc],
 	-- vgens[retc] for select at a CallVarg & vtgen at a ReturnCallVarg
 	-- ngens[bi][argc] gives bi's 1 result unboxed, for a bi with res i64 or f64
@@ -2657,7 +2679,7 @@ local function jitpieces(jm)
 	-- or read the frame (VargCount)
 	local m = microbc.mops
 	local stackmops = { [m.CallChain] = true, [m.Ret] = true, [m.RetVarg] = true, [m.VargPush] = true, [m.VargPushN] = true,
-		[m.AppendN] = true, [m.AppendVarg] = true, [m.Syscall] = true, [m.MakeClosure] = true,
+		[m.AppendN] = true, [m.AppendVarg] = true, [m.ConcatN] = true, [m.Syscall] = true, [m.MakeClosure] = true,
 		[m.VargCount] = true }
 	local pieces, oplen = {}, {}
 	for _, op in ipairs(oplist) do
@@ -2719,6 +2741,17 @@ local function jitpieces(jm)
 				p.vars[i] = vp
 			end
 		end
+	end
+	-- concatns[n + 1] is ConcatN's piece for n values, which JIT'd code uses in place of the op's (see jit.lua's recof).
+	-- The op's own uses the Lua stack
+	local concatns = { false, false }
+	for n = 2, alloc.CONCATMAX do
+		local p = piece(function() cgens[n]({}) end)
+		p.need, p.top = -js.low, js.top
+		p.fall = not js.dead and js.sp or nil
+		p.slots = true
+		assert(p.need == n and 1 + argsize(cblks[n]) == oplen[ops.ConcatN])
+		concatns[n + 1] = p
 	end
 	local prologue = piece(function()
 		f:i32(0x10000)
@@ -4067,6 +4100,7 @@ local function jitpieces(jm)
 	return {
 		ops = pieces,
 		oplen = oplen,
+		concatns = concatns,
 		prologue = prologue.code,
 		backedge = backedge.code:sub(1, begap.pos),
 		backedge2 = backedge.code:sub(begap.pos + 1),

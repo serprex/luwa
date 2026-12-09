@@ -912,6 +912,47 @@ local std_string_sub = func(function(f)
 	f:call(tmppush)
 end)
 
+-- table.insert(t, v) on a table without a metatable: t[#t + 1] = v. # is the raw length.
+-- Anything else goes to argerror, which runs the prelude's table.insert
+local std_table_insert = func(function(f)
+	local t = f:locals(R.tbl)
+	local v = f:locals(V)
+	f:call(vargc)
+	f:i32(2)
+	f:ne()
+	f:iff(function()
+		raise(f)
+	end)
+	f:i32(0)
+	f:call(varg)
+	f:tee(v)
+	f:call(typeof)
+	f:i32(types.tbl)
+	f:ne()
+	f:iff(function()
+		raise(f)
+	end)
+	f:load(v)
+	f:refcast(R.tbl)
+	f:tee(t)
+	f:structget(tbl, 'meta')
+	f:refisnull()
+	f:eqz()
+	f:iff(function()
+		raise(f)
+	end)
+	f:load(t)
+	f:load(t)
+	f:call(_table.tbllen)
+	f:i64extendu()
+	f:i64(1)
+	f:add()
+	f:call(newi64)
+	f:i32(1)
+	f:call(varg)
+	f:call(_table.tblset)
+end)
+
 -- table.unpack(t, i=1, j=#t): push t[i..j]. # is the raw length.
 -- A table with __index or __len in its metatable, or more than UNPACKMAX results, goes to argerror, which handles them
 local UNPACKMAX = 1000000
@@ -1577,6 +1618,7 @@ return {
 	string_sub = std_string_sub,
 	reinterp = std_reinterp,
 	table_unpack = std_table_unpack,
+	table_insert = std_table_insert,
 	host = std_host,
 	fn_new = std_fn_new,
 	objid = std_objid,

@@ -189,7 +189,9 @@ local initPrelude = func(R.tbl, function(f)
 		GS.acos, GF.math_acos,
 		GS.exp, GF.math_exp,
 		GS.log, GF.math_log,
-		GS.atan, GF.math_atan)
+		GS.atan, GF.math_atan,
+		GS.max, GF.math_max,
+		GS.min, GF.math_min)
 	addmod(GS.os)
 	addmod(GS.package)
 	addmod(GS.string,
@@ -197,7 +199,8 @@ local initPrelude = func(R.tbl, function(f)
 		GS.char, GF.string_char,
 		GS.sub, GF.string_sub)
 	addmod(GS.table,
-		GS.unpack, GF.table_unpack)
+		GS.unpack, GF.table_unpack,
+		GS.insert, GF.table_insert)
 	addmod(GS.utf8)
 
 	f:load(env)

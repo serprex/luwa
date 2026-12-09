@@ -219,10 +219,12 @@ local function image(jit)
 	for _, k in ipairs{ 'nopiece', 'dcallt', 'leave', 'inret', 'idxk', 'dcallstk', 'dcallall' } do
 		L[k] = record(jit[k], 0)
 	end
-	for _, k in ipairs{ 'dcalls', 'drets', 'dchains', 'dcalls2', 'dcalls2n', 'icalls', 'vsels', 'dcalls3' } do
+	for _, k in ipairs{ 'dcalls', 'drets', 'dchains', 'dcalls2', 'dcalls2n', 'icalls', 'vsels', 'dcalls3', 'concatns' } do
 		local recs = {}
+		-- concatns stand in for ConcatN's own record, caninl steps over the op by their length
+		local len = k == 'concatns' and jit.oplen[bcops.ConcatN] or 0
 		for i, p in ipairs(jit[k]) do
-			recs[i] = p and record(p, 0) or 0
+			recs[i] = p and record(p, len) or 0
 		end
 		local list = #img
 		for i = 1, 4 * #recs do
@@ -421,6 +423,24 @@ local rd = func(R.bytes, i32, i32, function(f, bc, i)
 		end
 	end
 end)
+-- The record of ConcatN at bc[at]: its piece for its n (vm.jitpieces' concatns), 0 past CONCATMAX.
+-- n is a scratch local
+local function concatrec(f, bc, at, n)
+	f:load(bc)
+	f:load(at)
+	f:i32(1)
+	f:add()
+	f:call(rd)
+	f:tee(n)
+	f:i32(0)
+	f:load(n)
+	f:i32(alloc.CONCATMAX)
+	f:leu()
+	f:select()
+	f:i32(2)
+	f:shl()
+	f:i32load(L.concatns)
+end
 local sleb64 = func(i64, void, function(f, x)
 	local b = f:locals(i32)
 	f:loop(function(again)
@@ -1189,9 +1209,16 @@ caninl = func(V, i32, i32, function(f, v, depth)
 			f:load(pc)
 			f:arrayget(bytes, false)
 			f:tee(op)
-			f:i32(2)
-			f:shl()
-			f:i32load()
+			f:i32(bcops.ConcatN)
+			f:eq()
+			f:iff(i32, function()
+				concatrec(f, bc, pc, len)
+			end, function()
+				f:load(op)
+				f:i32(2)
+				f:shl()
+				f:i32load()
+			end)
 			f:tee(rec)
 			f:eqz()
 			f:load(op)
@@ -1499,13 +1526,24 @@ local body = func(R.functy, i32, function(f, fn)
 		f:store(ro)
 	end
 	-- the record of op k
+	local rat, rop = f:locals(i32, 2)
 	local function recof(kx)
-		f:load(bc)
 		get(starts, kx)
+		f:store(rat)
+		f:load(bc)
+		f:load(rat)
 		f:arrayget(bytes, false)
-		f:i32(2)
-		f:shl()
-		f:i32load()
+		f:tee(rop)
+		f:i32(bcops.ConcatN)
+		f:eq()
+		f:iff(i32, function()
+			concatrec(f, bc, rat, rop)
+		end, function()
+			f:load(rop)
+			f:i32(2)
+			f:shl()
+			f:i32load()
+		end)
 	end
 	local function field(x, off)
 		f:load(x)

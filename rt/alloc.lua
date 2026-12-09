@@ -75,6 +75,8 @@ tbl:define{
 local JITNARG, JITNRES, JITNCHAIN = 6, 4, 3
 -- a direct call passes dargs as the callee's frame index << JITDSH + its arg count
 local JITDSH = 8
+-- Most values one ConcatN joins, a longer chain of .. is split into more ConcatNs (see lcode's concatchain)
+local CONCATMAX = 16
 local jitparams = { i32, i32, i32, M.refnull(bytes), M.refnull(vals), M.refnull(vals), i32 }
 for i = 1, JITNARG do
 	jitparams[#jitparams+1] = V
@@ -485,6 +487,7 @@ return {
 	jitfty = jitfty,
 	JITNARG = JITNARG,
 	JITDSH = JITDSH,
+	CONCATMAX = CONCATMAX,
 	JITNCHAIN = JITNCHAIN,
 	JITNRES = JITNRES,
 	jitcell = jitcell,
