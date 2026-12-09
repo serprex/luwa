@@ -40,10 +40,10 @@
 -- & checked. A wrong guess leaves to eval, see the guesses in body & frame.typefail.
 local M = require 'make'
 local func = M.func
--- The types pass knows a set of types for each value: TI int, TF float, TN nil, TB false, TO the others (true,
--- strings, tables ..). 0 is any of them, TBOT not known yet. Only a value that's just TI or TF is kept unboxed,
+-- The types pass knows a set of types for each value: TI int, TF float, TN nil, TB false, TS string, TO the others
+-- (true, tables ..). 0 is any of them, TBOT not known yet. Only a value that's just TI or TF is kept unboxed,
 -- so once the pass is done each type is turned into that: 1, 2, or 0 for an object
-local TI, TF, TN, TB, TO, TALL, TBOT = 1, 2, 4, 8, 16, 31, 32
+local TI, TF, TN, TB, TS, TO, TALL, TBOT = 1, 2, 4, 8, 16, 32, 63, 64
 
 local alloc = require 'alloc'
 local bcops = require 'bc'
@@ -150,7 +150,7 @@ local function image(jit)
 				if was then
 					t = (t ~= 0 and was ~= 0) and t | was or 0
 				end
-				facts[g.sp] = t == 31 and 0 or t
+				facts[g.sp] = t == TALL and 0 or t
 			end
 		end
 		for i, g in ipairs(p.gaps) do
@@ -558,6 +558,22 @@ local vtype = func(V, i32, function(f, v)
 	f:i32(alloc.types.int)
 	f:eq()
 	f:select()
+end)
+-- The types pass's set of types for const v: TI, TF, TS, else TO
+local ktype = func(V, i32, function(f, v)
+	local t = f:locals(i32)
+	f:load(v)
+	f:call(vtype)
+	f:tee(t)
+	f:iff(i32, function()
+		f:load(t)
+	end, function()
+		f:i32(TS)
+		f:i32(TO)
+		f:load(v)
+		f:reftest(M.ref(alloc.str))
+		f:select()
+	end)
 end)
 -- i64.const or f64.const of int or float v
 local constv = func(V, i32, void, function(f, v, r)
@@ -3600,7 +3616,8 @@ local body = func(R.functy, i32, function(f, fn)
 			end)
 		end)
 	end
-	-- Types pass: which params, locals & slots are known to be ints or floats, & so which ops can use a typed version.
+	-- Types pass: which params, locals & slots are known to be ints or floats (or strings, nil ..: see TI & co),
+	-- & so which ops can use a typed version.
 	-- Lua's ints wrap, so int + int is always an int: types follow from the bytecode alone.
 	-- A param or local has one type for the whole function, the join of what's stored in it (params start as any).
 	-- Locals start as 3 (not known yet), & a typed op with an input not known yet gives 3s & stores nothing,
@@ -3977,7 +3994,7 @@ local body = func(R.functy, i32, function(f, fn)
 					f:store(t)
 					addkey(function()
 						f:load(i)
-						f:i32(5)
+						f:i32(6)
 						f:mul()
 					end)
 				end)
@@ -4002,7 +4019,7 @@ local body = func(R.functy, i32, function(f, fn)
 					end)
 					get(T, lo(j))
 					f:store(t)
-					addkey(15)
+					addkey(18)
 					f:load(rec)
 					f:i32(bcops.LoadLocal * 4)
 					f:i32load()
@@ -4028,13 +4045,9 @@ local body = func(R.functy, i32, function(f, fn)
 					f:add()
 					f:call(rd)
 					f:arrayget(vals)
-					f:call(vtype)
-					f:tee(t)
-					f:i32(TO)
-					f:load(t)
-					f:select()
+					f:call(ktype)
 					f:store(t)
-					addkey(20)
+					addkey(24)
 				end)
 				f:load(bot)
 				f:eqz()
@@ -4057,7 +4070,7 @@ local body = func(R.functy, i32, function(f, fn)
 						f:i32(-1)
 						f:xor()
 						f:band()
-						f:i32((1 << 25) - 1)
+						f:i32((1 << 30) - 1)
 						f:band()
 						f:eqz()
 						f:band()
@@ -4076,7 +4089,7 @@ local body = func(R.functy, i32, function(f, fn)
 					end)
 				end)
 			end)
-			-- an Idx right after the LoadConst of its key, a string
+			-- an Idx right after the LoadConst of its key, a string. It takes the place of Idx's typed version too
 			get(use, lo(k))
 			get(target, lo(k))
 			f:eqz()
@@ -4084,10 +4097,6 @@ local body = func(R.functy, i32, function(f, fn)
 			f:load(rec)
 			f:i32(bcops.Idx * 4)
 			f:i32load()
-			f:eq()
-			f:band()
-			f:load(vrec)
-			f:load(rec)
 			f:eq()
 			f:band()
 			f:load(k)

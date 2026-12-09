@@ -279,7 +279,7 @@ mkMop('NegateFloat', {
 mkMop('StrConcat', {
 	alloc = true,
 	arg = {'str','str'},
-	out = 'obj',
+	out = 'str',
 })
 -- string.sub's bytes i..j of a string, from 1: 1 <= i & j <= its length, empty when i > j
 mkMop('StrSub', {
@@ -353,6 +353,11 @@ local IsNull = mkMop('IsNull', {
 })
 local ObjMetalessEq = mkMop('ObjMetalessEq', {
 	arg = {'obj', 'obj'},
+	out = 'i32',
+})
+-- StrEq(x, k): x == k for a string k
+local StrEq = mkMop('StrEq', {
+	arg = {'obj', 'str'},
 	out = 'i32',
 })
 mkMop('IntObjFromInt', {
@@ -470,6 +475,18 @@ mkMop('NewIdxWalkI', {
 	stmt = true,
 	alloc = true,
 	arg = {'obj', 'i64', 'obj'},
+	out = 'obj',
+})
+-- IdxWalk & NewIdxWalk with a string key, JIT only
+mkMop('IdxWalkS', {
+	stmt = true,
+	arg = {'obj', 'str'},
+	out = 'obj',
+})
+mkMop('NewIdxWalkS', {
+	stmt = true,
+	alloc = true,
+	arg = {'obj', 'str', 'obj'},
 	out = 'obj',
 })
 mkMop('IdxSelf', {
@@ -932,7 +949,7 @@ end
 -- tops[code] is a list of { pat, blk }. pat lists the types of the values the op pops, top first,
 -- with pat.l the type of the local or param in arg 0 & pat.c of the const in arg 0.
 -- A type is 'i64' (an int), 'f64' (a float), '*' (anything), or one of these kept as an object:
--- 'tru' (not nil or false), 'fal' (nil or false), 'nil', 'nonnil'. These versions have no type checks.
+-- 'tru' (not nil or false), 'fal' (nil or false), 'nil', 'nonnil', 'str' (a string). These versions have no type checks.
 -- A version for objects comes after the i64 & f64 ones, as the first that fits is used
 local tops = {}
 local function top(code, pat, fn)
@@ -1013,8 +1030,9 @@ for _, t in ipairs{ I, F } do
 	top(bc.LoadParam, { l = t }, function(b) b:PushN(b:LoadParamN(Arg(0), t)) end)
 	top(bc.StoreParam, { t }, function(b) b:StoreParamN(Arg(0), b:PopN(t)) end)
 	top(bc.LoadConst, { c = t }, function(b) b:PushN(ConstN(0, t)) end)
-	-- a string
+	-- a string, or another const that's true
 	if t == F then
+		top(bc.LoadConst, { c = 'str' }, function(b) b:Push(Known(LoadConst(Arg(0)), 'str')) end)
 		top(bc.LoadConst, { c = Tru }, function(b) b:Push(Known(LoadConst(Arg(0)), Tru)) end)
 	end
 	top(bc.Pop, { t }, function(b) b:PopN(t) end)
@@ -1181,6 +1199,21 @@ top(bc.TblSet, { I }, function(b)
 		b:If(Truthy(b:MetaGet(t, Str('__newindex'))), walk, function(b) b:Error('index', t, NumObj(b, k)) end)
 	end)
 end)
+-- string key
+top(bc.TblSet, { 'str' }, function(b)
+	local k = As(b:Pop(), 'str')
+	local t = b:Pop()
+	local v = b:Pop()
+	local function walk(b)
+		local h = b:NewIdxWalkS(t, k, v)
+		b:If(Truthy(h), function(b) b:CallMeta('none', h, b:IdxSelf(), k, v) end)
+	end
+	b:Typeck({t}, {
+		{types.tbl, walk},
+	}, function(b)
+		b:If(Truthy(b:MetaGet(t, Str('__newindex'))), walk, function(b) b:Error('index', t, k) end)
+	end)
+end)
 
 -- What a compare does with its result c, an i32 flag. Compares push true or false.
 -- The fused compare & jump ops (JifLt etc) sit right before a Jif or JifNot, which only runs
@@ -1245,6 +1278,20 @@ for _, v in ipairs{ {bc.CmpEq, PushBool}, {bc.JifEq, JumpIf}, {bc.JifNotEq, Jump
 				{types.int, function(b, o) v[2](b, Eq(i, LoadInt(o))) end},
 				{types.float, function(b, o) v[2](b, ObjMetalessEq(NumObj(b, i), o)) end},
 			}, function(b) v[2](b, Int(0)) end)
+		end)
+	end
+end
+-- x compared with a string k, either side: no __eq, as k isn't a table
+for _, v in ipairs{ {bc.CmpEq, PushBool}, {bc.JifEq, JumpIf}, {bc.JifNotEq, JumpIfNot} } do
+	for _, ktop in ipairs{ true, false } do
+		top(v[1], ktop and { 'str', '*' } or { '*', 'str' }, function(b)
+			local y = b:Pop()
+			local x = b:Pop()
+			if ktop then
+				v[2](b, StrEq(x, As(y, 'str')))
+			else
+				v[2](b, StrEq(y, As(x, 'str')))
+			end
 		end)
 	end
 end
@@ -1514,6 +1561,16 @@ op(bc.Concat, function(b)
 		MetaOr(b, b:BinMeta(x, y, Str('__concat')), 'norm', 'concat', x, y)
 	end)
 end)
+-- A string with a string or number: no metamethod. pat is y's type then x's, as y is on top
+local strnum = { str = function(b, v) return As(v, 'str') end, [I] = function(b, v) return b:ToString(NumObj(b, v)) end }
+strnum[F] = strnum[I]
+for _, c in ipairs{ {'str', 'str'}, {'str', I}, {I, 'str'}, {'str', F}, {F, 'str'} } do
+	top(bc.Concat, c, function(b)
+		local y = c[1] == 'str' and b:Pop() or b:PopN(c[1])
+		local x = c[2] == 'str' and b:Pop() or b:PopN(c[2])
+		b:Push(b:StrConcat(strnum[c[2]](b, x), strnum[c[1]](b, y)))
+	end)
+end
 -- x .. '' without pushing the ''
 op(bc.ToStr, function(b)
 	local x = b:Pop()
@@ -1525,6 +1582,7 @@ op(bc.ToStr, function(b)
 		MetaOr(b, b:BinMeta(x, Str(''), Str('__concat')), 'norm', 'concat', x, Str(''))
 	end)
 end)
+top(bc.ToStr, { 'str' }, function(b) b:Push(As(b:Pop(), 'str')) end)
 
 -- Stack has init, limit & step. Arg 0 is the first of 3 locals for the loop's state, arg 1 the pc after the loop
 -- ty is the type of the 3 locals when known: 'i64' or 'f64'
@@ -1629,6 +1687,18 @@ top(bc.Idx, { I }, function(b)
 	local recv = b:IdxSelf()
 	b:If(b:IdxCalls(),
 		function(b) b:CallMeta('norm', v, recv, NumObj(b, k)) end,
+		function(b) b:Push(v) end)
+end)
+top(bc.Idx, { 'str' }, function(b)
+	local k = As(b:Pop(), 'str')
+	local t = b:Pop()
+	b:IfNot(IsTblOrVec(t), function(b)
+		b:IfNot(Truthy(b:MetaGet(t, Str('__index'))), function(b) b:Error('index', t, k) end)
+	end)
+	local v = b:IdxWalkS(t, k)
+	local recv = b:IdxSelf()
+	b:If(b:IdxCalls(),
+		function(b) b:CallMeta('norm', v, recv, k) end,
 		function(b) b:Push(v) end)
 end)
 
