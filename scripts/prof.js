@@ -9,6 +9,7 @@
 //   scripts/prof.js --main dir/main.js  another luwa, eg a build kept elsewhere
 //   scripts/prof.js --keep out.cpuprofile fennel   keep the profile, to open in devtools
 //   scripts/prof.js --callers frame.retframe CD     also who calls a function: the nearest Lua function above
+//   scripts/prof.js --dump /tmp/jd fennel   also write the JIT modules to /tmp/jd, see scripts/jitdump.js
 // Also prints LUWA_JITTIME's stats. Tables:
 //   by kind: JIT'd Lua code, prelude, copied rt funcs, eval, the other rt funcs, GC, the rest (V8 & JS).
 //   self: the top functions by self time.
@@ -23,13 +24,14 @@ import { root, priv, benches } from "./benches.js";
 
 const argv = process.argv.slice(2);
 let scale = 1, top = 25, main = path.join(root, "main.js"), keep = null, script = null;
-let name = null, callof = null;
+let name = null, callof = null, dump = null;
 for (let i = 0; i < argv.length; i++) {
 	if (argv[i] === "-x") scale = +argv[++i];
 	else if (argv[i] === "-t") top = +argv[++i];
 	else if (argv[i] === "--main") main = path.resolve(argv[++i]);
 	else if (argv[i] === "--keep") keep = path.resolve(argv[++i]);
 	else if (argv[i] === "--callers") callof = argv[++i];
+	else if (argv[i] === "--dump") dump = path.resolve(argv[++i]);
 	else if (argv[i] === "--") { script = argv.slice(i + 1); break; }
 	else name = argv[i];
 }
@@ -52,7 +54,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prof-"));
 process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 const t0 = process.hrtime.bigint();
 const res = spawnSync("node", ["--cpu-prof", "--cpu-prof-dir", dir, main, ...args],
-	{ cwd, encoding: "utf8", timeout: 600000, maxBuffer: 1 << 28, env: { ...process.env, LUWA_JITTIME: "1" } });
+	{ cwd, encoding: "utf8", timeout: 600000, maxBuffer: 1 << 28, env: { ...process.env, LUWA_JITTIME: "1", ...(dump && { LUWA_JITDUMP: dump }) } });
 const wall = Number(process.hrtime.bigint() - t0) / 1e9;
 if (res.status !== 0) {
 	console.error(`prof: exit ${res.status}\n${res.stderr}`);
