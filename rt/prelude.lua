@@ -554,10 +554,11 @@ local _tostring <const> = function(v)
 	end
 end
 function tostring(...)
-	if _select('#', ...) == 0 then
+	local v = ...
+	if v == nil and _select('#', ...) == 0 then
 		_error("bad argument #1 to 'tostring' (value expected)")
 	end
-	return _tostring((...))
+	return _tostring(v)
 end
 
 local digits <const> = {}
@@ -3048,10 +3049,10 @@ function collectgarbage(opt, name, value)
 end
 
 function pairs(...)
-	if _select('#', ...) == 0 then
+	local t = ...
+	if t == nil and _select('#', ...) == 0 then
 		_error("bad argument #1 to 'pairs' (value expected)")
 	end
-	local t = ...
 	local mt = _getmetatable(t)
 	if mt then
 		local __pairs = mt.__pairs
@@ -3074,10 +3075,11 @@ local inext <const> = function(a, b)
 	end
 end
 function ipairs(...)
-	if _select('#', ...) == 0 then
+	local t = ...
+	if t == nil and _select('#', ...) == 0 then
 		_error("bad argument #1 to 'ipairs' (value expected)")
 	end
-	return inext, (...), 0
+	return inext, t, 0
 end
 
 -- Error positions, runtime error messages & the debug library, from the call frames
