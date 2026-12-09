@@ -21,7 +21,7 @@ package.loaded = {
 
 -- capture globals so that behavior doesn't change if rebound
 local _rawget <const>, _rawset <const>, _type <const> = rawget, rawset, type
-local _setmetatable <const> = setmetatable
+local _setmetatable <const>, _rawequal <const> = setmetatable, rawequal
 local _error, _next <const>, _select <const>, _pcall <const> = error, next, select, pcall
 local debug_getmetatable <const>, debug_setmetatable <const> = debug.getmetatable, debug.setmetatable
 local math_type <const> = math.type
@@ -698,11 +698,10 @@ _tonumber = tonumber
 function math.deg(x)
 	return x * (180./0x1.921fb54442d18p1)
 end
-function math.max(...)
+-- math.max & math.min are wasm, which leaves anything but numbers to argerror, which calls these.
+-- argerror raises when there are no args
+local mathmax <const> = function(...)
 	local n = _select('#', ...)
-	if n == 0 then
-		_error("bad argument #1 to 'max' (value expected)")
-	end
 	local x = ...
 	for i = 2, n do
 		local m = _select(i, ...)
@@ -712,11 +711,8 @@ function math.max(...)
 	end
 	return x
 end
-function math.min(...)
+local mathmin <const> = function(...)
 	local n = _select('#', ...)
-	if n == 0 then
-		_error("bad argument #1 to 'min' (value expected)")
-	end
 	local x = ...
 	for i = 2, n do
 		local m = _select(i, ...)
@@ -1283,11 +1279,12 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 			break
 		end
 		n = n + 1
-		if copyfrom < s1 then
-			on = on + 1
-			out[on] = string_sub(s, copyfrom, s1 - 1)
-		end
 		if rty == 'string' then
+			if copyfrom < s1 then
+				on = on + 1
+				out[on] = string_sub(s, copyfrom, s1 - 1)
+			end
+			copyfrom = e
 			changed = true
 			if rparts == nil then
 				on = on + 1
@@ -1317,27 +1314,33 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 			if rty == 'table' then
 				v = repl[getcapture(1, s1, e)]
 			elseif level == 0 then
-				v = repl(string_sub(s, s1, e - 1))
+				-- a local, so the call keeps 1 result & can be inlined
+				local m = string_sub(s, s1, e - 1)
+				v = repl(m)
 			elseif level == 1 then
-				v = repl(getcapture(1, s1, e))
+				local c = getcapture(1, s1, e)
+				v = repl(c)
 			else
 				v = repl(getcaptures(level, s1, e, true))
 			end
-			if not v then
-				v = string_sub(s, s1, e - 1)
-			else
+			-- a false or nil v keeps the match, which stays in the text copied from copyfrom
+			if v then
+				if _type(v) == 'number' then
+					v = v .. ''
+				elseif _type(v) ~= 'string' then
+					_error('invalid replacement value (a ' .. _type(v) .. ')')
+				end
+				if copyfrom < s1 then
+					on = on + 1
+					out[on] = string_sub(s, copyfrom, s1 - 1)
+				end
+				on = on + 1
+				out[on] = v
+				copyfrom = e
 				changed = true
 			end
-			if _type(v) == 'number' then
-				v = v .. ''
-			elseif _type(v) ~= 'string' then
-				_error('invalid replacement value (a ' .. _type(v) .. ')')
-			end
-			on = on + 1
-			out[on] = v
 		end
 		from = e
-		copyfrom = e
 		lastmatch = e
 		if anchor == 1 then
 			break
@@ -2111,7 +2114,9 @@ function table.create(narr, nrec)
 	end
 	return tblnew(narr, nrec)
 end
-function table.insert(list, ...)
+-- table.insert is wasm, which leaves anything but an append to a table without a metatable to argerror,
+-- which calls this
+local tinsert <const> = function(list, ...)
 	local n = _select('#', ...)
 	checktab(list, 1, 'insert', n + 1, true, true, true)
 	local e = lenint(list) + 1
@@ -3164,6 +3169,48 @@ end
 local levels <const> = function(n)
 	return stackof(nil, 4 + (n or 2) + 32), 4
 end
+-- The prelude's argfn, set below
+local argerror
+-- The fn & pc of each frame stackof(nil, max) lists, & how many, without a table per frame. For where,
+-- so it stops past frame i once it has one where would stop at: a Lua function or builtin.
+-- Not pcall, which a tbc helper under it hides, nor a builtin argerror ran a prelude function for
+local leanframes <const> = function(max, i)
+	-- the top 3 are always _frame's, this one's & leanlevels', so start under them
+	local fns, pcs, k, n, above, inhook = {}, {}, 3, 3, 0, false
+	while k < max do
+		if k >= i then
+			local fn = fns[k]
+			if not _rawequal(fn, _pcall) and not _rawequal(fns[k-1], argerror) and (fn == nil or fn_info(fn) ~= nil) then
+				break
+			end
+		end
+		local fn, pc, ty = _frame(nil, n)
+		if not pc then
+			break
+		end
+		if fn ~= nil and _rawequal(fn, hookrun) then
+			inhook = true
+		elseif above == CALLTY or _rawequal(fn, rawerror) then
+			-- left out, see stackof
+		elseif _rawequal(fn, tbcpush) or _rawequal(fn, tbcclose) or _rawequal(fn, tbcunwind) then
+			if k > 0 and _rawequal(fns[k], _pcall) then
+				fns[k] = nil
+				k = k - 1
+			end
+		else
+			k = k + 1
+			fns[k], pcs[k] = fn, inhook and pc + 1 or pc
+			inhook = false
+		end
+		above = ty
+		n = n + 1
+	end
+	return fns, pcs, k
+end
+-- levels for where: fns, pcs & how many. fns[4] is the function calling this, like levels' list
+local leanlevels <const> = function(n)
+	return leanframes(4 + n + 32, 4 + n)
+end
 -- Frames of co & where level 0 is, for debug functions taking an optional thread
 local threadlevels <const> = function(co)
 	if co == nil or co == co_running() then
@@ -3224,19 +3271,23 @@ local currentline <const> = function(info, pc)
 	return li[2*best]
 end
 
--- "src:line: " for list[i], or '' for builtins. Prelude frames pass it on to their caller
--- Position prefix for an error in list[i], like luaL_where. For a runtime error (rt), a stripped function
+-- "src:line: " for frame i of leanlevels' k frames, or '' for builtins. Prelude frames pass it on to their caller
+-- Position prefix for an error in frame i, like luaL_where. For a runtime error (rt), a stripped function
 -- gives ?:?: like luaG_addinfo
-local where <const> = function(list, i, rt)
-	while list[i] do
-		local info = fn_info(list[i].fn)
+local where <const> = function(fns, pcs, k, i, rt)
+	while i <= k do
+		local fn = fns[i]
+		local info = fn_info(fn)
 		if info then
 			if rt and info.stripped then
 				return '?:?: '
 			end
-			local line = currentline(info, list[i].pc)
+			local line = currentline(info, pcs[i])
 			return line > 0 and info.short_src .. ':' .. line .. ': ' or ''
-		elseif info == false or list[i].fn == nil then
+		elseif info == false and not rt and i > 1 and fns[i-1] == argerror then
+			-- a builtin whose argerror called a prelude function, which raised the error like C Lua's luaL_error:
+			-- it passes it on too
+		elseif info == false or fn == nil then
 			return ''
 		end
 		i = i + 1
@@ -3275,16 +3326,16 @@ end
 function error(msg, level)
 	level = level or 1
 	if _type(msg) == 'string' and _type(level) == 'number' and level > 0 then
-		local list, off = levels(level)
-		msg = where(list, off + level) .. msg
+		local fns, pcs, k = leanlevels(level)
+		msg = where(fns, pcs, k, 4 + level) .. msg
 	end
 	return rawerror(msg)
 end
 _error = error
 -- Raise msg as a runtime error of the function that called the caller, like luaG_runerror
 local rtraise <const> = function(msg)
-	local list, off = levels(2)
-	return rawerror(where(list, off + 2, true) .. msg)
+	local fns, pcs, k = leanlevels(2)
+	return rawerror(where(fns, pcs, k, 4 + 2, true) .. msg)
 end
 
 -- To-be-closed variables. Each coroutine has a list of the values of its <close> variables in scope:
@@ -3605,8 +3656,13 @@ function argsite()
 	end
 	while isprelude(list[i + 1]) do
 		i = i + 1
+		-- argerror called a prelude function for a builtin: name the builtin
+		if list[i].fn == argerror then
+			i = i + 1
+			break
+		end
 		-- a library function called from the prelude, like from C: luaL_argerror names it by its global name
-		if isprelude(list[i + 1]) then
+		if isprelude(list[i + 1]) and list[i + 1].fn ~= argerror then
 			local g = globalname(list[i].fn)
 			if g then
 				return g
@@ -3622,11 +3678,12 @@ end
 -- n number (a number string turns into a float), t table, T table or string, m nil or table, f function, v anything but no arg,
 -- b integer in 0..255. ? after a letter lets that arg be nil, * after the last one makes it every arg from there on.
 -- Args past the letters stay as they are
+local math_max <const>, math_min <const>, table_insert <const> = math.max, math.min, table.insert
 local argspecs <const> = {
 	[_rawget] = 't', [rawset] = 't', [rawlen] = 'T', [_next] = 't', [_select] = 'i',
 	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?', [string_char] = 'b*',
 	[_setmetatable] = 'tm', [_assert] = 'v', [debug_setmetatable] = 'vm', [math.log] = 'nn?', [math.atan] = 'nn?', [_type] = 'v',
-	[_pcall] = 'v', [co_create] = 'f',
+	[_pcall] = 'v', [co_create] = 'f', [math_max] = 'v', [math_min] = 'v',
 }
 for _, k in _next, { 'abs', 'ceil', 'floor', 'sqrt', 'sin', 'cos', 'tan', 'asin', 'acos', 'exp' } do
 	argspecs[math[k]] = 'n'
@@ -3658,12 +3715,18 @@ local unpackmeta <const> = function(t, i, j)
 end
 -- Called by a builtin with its args when one is one it can't use (see frame.badargs & microbc's ArgErr).
 -- Converts them like C Lua does & calls the builtin again, or raises C Lua's error
-local function argerror(...)
-	local list, off = levels()
-	local fr = list[off + 1]
-	local fn = fr and fr.fn
-	local spec = argspecs[fn]
+function argerror(...)
+	-- the builtin, the frame under this one. Frame 0 is _frame's
+	local fn = _frame(nil, 2)
 	local n = _select('#', ...)
+	-- assert(v, ...) of a false v
+	if fn == _assert and n > 0 then
+		if n == 1 then
+			return _error('assertion failed!', 3)
+		end
+		return _error((_select(2, ...)), 3)
+	end
+	local spec = argspecs[fn]
 	local args = { ... }
 	-- like ltablib.c's checktab: anything with __index & __len in its metatable can be unpacked
 	if fn == table_unpack and _type(args[1]) ~= 'table' then
@@ -3671,6 +3734,11 @@ local function argerror(...)
 		if _type(mt) == 'table' and _rawget(mt, '__index') ~= nil and _rawget(mt, '__len') ~= nil then
 			return unpackmeta(...)
 		end
+	end
+	-- not a tail call, so where & argsite see argerror under it
+	if fn == table_insert then
+		tinsert(...)
+		return
 	end
 	local changed = false
 	local cnt = spec and #spec or 0
@@ -3682,6 +3750,7 @@ local function argerror(...)
 		local v, msg = argconv(sp[1], sp[2], args[i], i > n)
 		if msg then
 			-- like luaL_argerror: a method's self isn't counted
+			local list, off = levels()
 			local name, what = callname(list, off + 1)
 			local argn = i
 			if what == 'method' then
@@ -3702,11 +3771,11 @@ local function argerror(...)
 		if fn == _next then
 			return _error("invalid key to 'next'", 3)
 		end
-		if fn == _assert then
-			if n == 1 then
-				return _error('assertion failed!', 3)
-			end
-			return _error(args[2], 3)
+		if fn == math_max then
+			return mathmax(...)
+		end
+		if fn == math_min then
+			return mathmin(...)
 		end
 		if fn == _setmetatable then
 			return _error('cannot change a protected metatable', 3)

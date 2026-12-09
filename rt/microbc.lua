@@ -536,6 +536,31 @@ mkMop('AppendN', {
 	alloc = true,
 	arg = {'i32'},
 })
+-- Stack's top n values joined into 1 when they're all strings or numbers, 1 then. Else 0 & the stack as it was,
+-- see frame.concatn
+mkMop('ConcatN', {
+	alloc = true,
+	arg = {'i32'},
+	out = 'i32',
+})
+-- A string as itself, a number as a string, else null
+mkMop('StrOf', {
+	alloc = true,
+	arg = {'obj'},
+	out = 'obj',
+})
+-- Its 2 to CONCATMAX strings joined
+mkMop('StrJoin', function(args)
+	local arg = {}
+	for i = 1, #args do
+		arg[i] = 'str'
+	end
+	return {
+		alloc = true,
+		arg = arg,
+		out = 'str',
+	}
+end)
 -- How many varargs this frame got
 mkMop('VargCount', {
 	stmt = true,
@@ -607,6 +632,20 @@ mkMop('SetMeta', {
 	out = 'i32',
 })
 local Floor = mkMop('Floor', GenericUnOp)
+-- math functions, each a call to its rt import
+local function f64fn(name)
+	return mkMop(name, {
+		arg = {'f64'},
+		out = 'f64',
+	})
+end
+local Sin, Cos, Tan = f64fn('Sin'), f64fn('Cos'), f64fn('Tan')
+local Asin, Acos, Atan = f64fn('Asin'), f64fn('Acos'), f64fn('Atan')
+local Exp, Log = f64fn('Exp'), f64fn('Log')
+local Atan2 = mkMop('Atan2', {
+	arg = {'f64', 'f64'},
+	out = 'f64',
+})
 local Ceil = mkMop('Ceil', GenericUnOp)
 -- Is a float in the range of an int (false for NaN)
 local FltFitsInt = mkMop('FltFitsInt', {
@@ -1571,6 +1610,39 @@ for _, c in ipairs{ {'str', 'str'}, {'str', I}, {I, 'str'}, {'str', F}, {F, 'str
 		b:Push(b:StrConcat(strnum[c[2]](b, x), strnum[c[1]](b, y)))
 	end)
 end
+-- ConcatN n, then n-1 Concats: a chain like a .. b .. c. When all n values are strings or numbers it joins them
+-- & jumps past the Concats (to arg 1), else they do it pairwise, with metamethods & errors
+op(bc.ConcatN, function(b)
+	b:If(b:ConcatN(Arg(0)), function(b) b:SetPc(Arg(1)) end)
+end)
+-- ConcatN of n values, for JIT'd code: vm.jitpieces makes a piece of each n, so the values can stay in slots
+local function concatn(n)
+	return mkblock(function(b)
+		local vs, ss = {}, {}
+		for i = n, 1, -1 do
+			vs[i] = b:Pop()
+		end
+		for i = 1, n do
+			ss[i] = b:StrOf(vs[i])
+		end
+		local bad = IsNull(ss[1])
+		for i = 2, n do
+			bad = Or(bad, IsNull(ss[i]))
+		end
+		b:If(bad, function(b)
+			for i = 1, n do
+				b:Push(vs[i])
+			end
+		end, function(b)
+			local strs = {}
+			for i = 1, n do
+				strs[i] = As(ss[i], 'str')
+			end
+			b:Push(Known(b:StrJoin(table.unpack(strs)), 'str'))
+			b:SetPc(Arg(1))
+		end)
+	end)
+end
 -- x .. '' without pushing the ''
 op(bc.ToStr, function(b)
 	local x = b:Pop()
@@ -1839,6 +1911,91 @@ builtin('math_sqrt', {
 		}, A.bail)
 	end,
 })
+-- A number as an f64, for the math functions below: fn(b, x), or bail for anything else
+local function numf64(b, A, v, fn)
+	b:Typeck({v}, {
+		{types.float, function(b, x) fn(b, LoadFlt(x)) end},
+		{types.int, function(b, i) fn(b, Int64Flt(LoadInt(i))) end},
+	}, A.bail)
+end
+-- math.sin(x) & co, x a number
+local function mathfn(name, mop)
+	builtin(name, {
+		res = F,
+		inline = { 1 },
+		body = function(b, A)
+			numf64(b, A, A.arg(0), function(b, x) A.ret(b, { A.num(b, mop(x)) }) end)
+		end,
+	})
+end
+mathfn('math_sin', Sin)
+mathfn('math_cos', Cos)
+mathfn('math_tan', Tan)
+mathfn('math_asin', Asin)
+mathfn('math_acos', Acos)
+mathfn('math_exp', Exp)
+-- math.log(x) & math.log(x, base), as the wasm builtin does it
+builtin('math_log', {
+	res = F,
+	inline = { 1, 2 },
+	body = function(b, A)
+		numf64(b, A, A.arg(0), function(b, x)
+			if A.argc == 1 then
+				A.ret(b, { A.num(b, Log(x)) })
+				return
+			end
+			numf64(b, A, A.arg(1), function(b, base) A.ret(b, { A.num(b, Div(Log(x), Log(base))) }) end)
+		end)
+	end,
+})
+-- math.atan(y) & math.atan(y, x)
+builtin('math_atan', {
+	res = F,
+	inline = { 1, 2 },
+	body = function(b, A)
+		numf64(b, A, A.arg(0), function(b, y)
+			if A.argc == 1 then
+				A.ret(b, { A.num(b, Atan(y)) })
+				return
+			end
+			numf64(b, A, A.arg(1), function(b, x) A.ret(b, { A.num(b, Atan2(y, x)) }) end)
+		end)
+	end,
+})
+-- math.max & math.min of 2 or 3 ints or 2 or 3 floats: the first arg no later one is above (max) or below (min).
+-- A mix of ints & floats bails
+local function minmax(name, ismax)
+	builtin(name, {
+		res = '*',
+		inline = { 2, 3 },
+		body = function(b, A)
+			local args, ints, flts = {}, {}, {}
+			for i = 1, A.argc do
+				args[i] = A.arg(i - 1)
+				ints[i] = types.int
+				flts[i] = types.float
+			end
+			local function pick(load)
+				return function(b, ...)
+					local vs = { ... }
+					local r, x = vs[1], load(vs[1])
+					for i = 2, #vs do
+						local y = load(vs[i])
+						local up = ismax and Lt(x, y) or Lt(y, x)
+						r = Select(up, vs[i], r)
+						x = Select(up, y, x)
+					end
+					A.ret(b, { r })
+				end
+			end
+			ints[#ints+1] = pick(LoadInt)
+			flts[#flts+1] = pick(LoadFlt)
+			b:Typeck(args, { ints, flts }, A.bail)
+		end,
+	})
+end
+minmax('math_max', true)
+minmax('math_min', false)
 builtin('setmetatable', {
 	res = '*',
 	op = bc.BSetmetatable,
@@ -2147,6 +2304,20 @@ builtin('table_unpack', {
 		}, A.bail)
 	end,
 })
+-- table.insert(t, v) on a table without a metatable: t[#t + 1] = v
+builtin('table_insert', {
+	inline = { 2 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.tbl, function(b, t)
+				b:If(Truthy(Meta(t)), A.bail, function(b)
+					b:TblSet(t, b:IntObjFromInt(Add(b:LoadTblLen(t), Int(1))), A.arg(1))
+					A.ret(b, {})
+				end)
+			end},
+		}, A.bail)
+	end,
+})
 -- select('#', ...) & select(i, ...) for i from 1
 builtin('select', {
 	varg = true,
@@ -2264,4 +2435,5 @@ return {
 	walk = walk,
 	builtins = builtins,
 	inline = inline,
+	concatn = concatn,
 }

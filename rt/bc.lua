@@ -88,16 +88,17 @@ return {
 	JifNotNil = 84,
 	-- A step of a generic for without a call, see microbc
 	ForIn = 85,
+	ConcatN = 86,
 	-- Builtins written in microcode (microbc's builtins), each the first op of its builtin's bytecode.
 	-- They come last, std's fn_info takes every op from BType on as a builtin
-	BType = 86,
-	BMathType = 87,
-	BRawequal = 88,
-	BRawlen = 89,
-	BRawget = 90,
-	BMathAbs = 91,
-	BMathFloor = 92,
-	BMathCeil = 93,
-	BMathSqrt = 94,
-	BSetmetatable = 95,
+	BType = 87,
+	BMathType = 88,
+	BRawequal = 89,
+	BRawlen = 90,
+	BRawget = 91,
+	BMathAbs = 92,
+	BMathFloor = 93,
+	BMathCeil = 94,
+	BMathSqrt = 95,
+	BSetmetatable = 96,
 }
