@@ -86,7 +86,7 @@ local _jit = require 'jit'
 mod:memory(_jit.mem)
 mod:data(M.data(_jit.mem, 0, _jit.image(jit)))
 mod:export('jitmem', _jit.mem)
-export(_jit, 'jitbegin', 'jitbody', 'jitend')
+export(_jit, 'jitbegin', 'jitbody', 'jitend', 'memroom', 'strtomem', 'memtostr')
 -- names for the name section. std & co are otherwise only required while eval is built
 for _, name in ipairs{ 'alloc', 'obj', 'util', 'stack', '_table', '_string', '_float', '_lex', 'rt', 'frame',
 		'vm', 'env', 'jsapi', 'std', 'stdcoro', 'stddebug', 'stdmath', 'stdstr', 'jit' } do

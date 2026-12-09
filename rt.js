@@ -1,6 +1,7 @@
 // rt.wasm keeps Lua values as WasmGC objects, so JS holds them directly
 import { HostIO } from './hostio.js';
 
+const enc = new TextEncoder(), dec = new TextDecoder();
 const wasmurl = new URL('rt.wasm', import.meta.url);
 const isnode = typeof process !== 'undefined' && process.versions && process.versions.node;
 const rtwa = isnode ?
@@ -60,7 +61,8 @@ class JIT {
 		const t1 = JIT.time && performance.now();
 		let inst;
 		let code = new Uint8Array(m.jitmem.buffer, start, len);
-		if (this.names) code = this.names.add(code, fns, ok);
+		// naming reads strings, which go through the same memory
+		if (this.names) code = this.names.add(code.slice(), fns, ok);
 		try {
 			inst = new WebAssembly.Instance(new WebAssembly.Module(code), this.imports);
 		} catch (e) {
@@ -199,25 +201,24 @@ class FFI {
 		this.busy = false;
 		// files & processes for _luwa.host
 		this.io = new HostIO();
+		this.hostargs = null;
 	}
 	newtbl() {
 		return this.mod.newtbl();
 	}
+	// Strings cross in bulk through jitmem, see rt/jit.lua's memroom
 	newstr(s) {
-		if (typeof s === "string") s = new TextEncoder().encode(s);
-		const o = this.mod.newstr(s.length);
-		for (let i = 0; i < s.length; i++) {
-			this.mod.strset(o, i, s[i]);
-		}
-		return o;
+		if (typeof s === "string") s = enc.encode(s);
+		const m = this.mod, at = m.memroom(s.length);
+		new Uint8Array(m.jitmem.buffer, at, s.length).set(s);
+		return m.memtostr(s.length);
 	}
 	newf64(f) {
 		return this.mod.newf64(f);
 	}
 	strbytes(v) {
-		const n = this.mod.strlen(v), r = new Uint8Array(n);
-		for (let i = 0; i < n; i++) r[i] = this.mod.strget(v, i);
-		return r;
+		const m = this.mod, n = m.strlen(v), at = m.strtomem(v);
+		return new Uint8Array(m.jitmem.buffer, at, n).slice();
 	}
 	obj2js(v, memo = new Map()) {
 		if (memo.has(v)) return memo.get(v);
@@ -262,10 +263,10 @@ class FFI {
 	// _luwa.host(op, a, b) from Lua, see hostio.js. Ops get Lua values & give one back
 	host(op, a, b) {
 		const m = this.mod;
-		const bytes = v => this.strbytes(v);
-		const h = {
-			bytes,
-			str: v => new TextDecoder().decode(bytes(v)),
+		// how ops read their args, made on the first call
+		const h = this.hostargs ||= {
+			bytes: v => this.strbytes(v),
+			str: v => dec.decode(this.strbytes(v)),
 			int: v => m.intval(v),
 			isint: v => m.typeof(v) === 0,
 		};

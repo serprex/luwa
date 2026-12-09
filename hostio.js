@@ -3,8 +3,9 @@
 // Without node there are no files, stdout & stderr go to console.log
 
 const isnode = typeof process !== 'undefined' && process.versions && process.versions.node;
-const [fs, cp, os, path] = isnode ?
-	await Promise.all(['node:fs', 'node:child_process', 'node:os', 'node:path'].map(m => import(m))) : [null, null, null, null];
+const [fs, cp, os, path, tty] = isnode ?
+	await Promise.all(['node:fs', 'node:child_process', 'node:os', 'node:path', 'node:tty'].map(m => import(m))) :
+	[null, null, null, null, null];
 
 const BUFSIZ = 8192;
 const empty = new Uint8Array(0);
@@ -79,7 +80,8 @@ class File {
 		// bytes waiting to be written
 		this.wbuf = [];
 		this.wlen = 0;
-		this.vbuf = fd > 2 ? 'full' : 'no';
+		// like C's: stdout is line buffered on a terminal & full buffered otherwise, stderr has no buffer
+		this.vbuf = fd > 2 ? 'full' : fd === 1 && fs ? (tty.isatty(1) ? 'line' : 'full') : 'no';
 		// io.popen's: the command, & how it ended once it has. A 'w' one runs on close with input, what was written
 		this.cmd = null;
 		this.status = null;
@@ -130,6 +132,8 @@ class File {
 	fill() {
 		if (!this.r) throw syserr('EBADF');
 		this.flush();
+		// like glibc, reading stdin writes out line buffered files, so a prompt shows before the read waits
+		if (this.fd === 0) for (const f of pending) if (f.vbuf === 'line') f.flush();
 		if (this.fd < 0 || !fs) return false;
 		const buf = new Uint8Array(BUFSIZ);
 		let n;

@@ -2419,22 +2419,37 @@ local readfmts <const> = function(fd, first, ...)
 	end
 	return table_unpack(res, 1, n)
 end
--- Writes each arg, like g_write. On failure also gives how many bytes got written
+-- Writes the args joined in one host call, like g_write. On failure also gives how many bytes got written
 local writeargs <const> = function(f, fd, first, ...)
 	local n = _select('#', ...)
-	local total = 0
-	for i = 1, n do
-		local s = _select(i, ...)
+	if n == 0 then
+		return f
+	end
+	local s
+	if n == 1 then
+		s = ...
 		if _type(s) == 'number' then
 			s = s .. ''
 		else
-			s = checkstr(s, i + first - 1, 'write', n + first - 1)
+			s = checkstr(s, first, 'write', first)
 		end
-		if host('write', fd, s) == false then
-			local a, b, c = ioerr()
-			return a, b, c, total
+	else
+		local parts = { ... }
+		for i = 1, n do
+			local ty = _type(parts[i])
+			if ty ~= 'string' and ty ~= 'number' then
+				-- like C Lua, the args before a bad one are written
+				if i > 1 then
+					host('write', fd, table_concat(parts, '', 1, i - 1))
+				end
+				checkstr(parts[i], i + first - 1, 'write', n + first - 1)
+			end
 		end
-		total = total + #s
+		s = table_concat(parts, '', 1, n)
+	end
+	if host('write', fd, s) == false then
+		local a, b, c = ioerr()
+		return a, b, c, 0
 	end
 	return f
 end
@@ -2939,6 +2954,8 @@ function print(...)
 		t[i] = _tostring((_select(i, ...)))
 	end
 	host('write', 1, table_concat(t, '\t', 1, n) .. '\n')
+	-- like C Lua's lua_writeline, print writes stdout's buffer out
+	host('flush', 1)
 end
 
 -- Warnings are off until warn('@on')
