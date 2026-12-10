@@ -49,8 +49,10 @@ local vec = M.struct({
 -- mark is for gc.lua: the collect that last reached it, times 2, plus 1 when it's waiting for its __gc
 local idobj = M.struct({ { i8, name = 'type' }, { i32, name = 'id' }, { i32, mut = true, name = 'mark' } },
 	{ name = 'idobj', super = obj, final = false })
--- hash holds key, value pairs, hlen counts used pairs. Keys 1..asize live in arr[k-1] instead,
--- arr can be longer than asize. len is the last length # found, a hint for the next one.
+-- hash holds entries in the order their keys were added: key at 2j, value at 2j+1. hlen counts used entries.
+-- hidx is the index into hash: a power of 2 size, each slot 0 when empty or an entry number + 1.
+-- It's twice the entries hash has room for, or emptyidx when hash is small (see _table).
+-- Keys 1..asize live in arr[k-1] instead, arr can be longer than asize. len is the last length # found, a hint for the next one.
 -- noflags has a bit per metamethod name (frame.metabits), set when this table, as a metatable,
 -- was found to have no such field. Adding a key clears them all
 local tbl = M.struct(nil, { name = 'tbl', super = idobj })
@@ -62,6 +64,7 @@ tbl:define{
 	{ i32, mut = true, name = 'hlen' },
 	{ i32, mut = true, name = 'noflags' },
 	{ M.ref(vals), mut = true, name = 'hash' },
+	{ M.ref(i32s), mut = true, name = 'hidx' },
 	{ i32, mut = true, name = 'asize' },
 	{ M.ref(vals), mut = true, name = 'arr' },
 	{ M.refnull(tbl), mut = true, name = 'meta' },
@@ -88,6 +91,7 @@ local jitfty = M.functype(jitparams, { i32 })
 -- or an i31 for different ones, a call chain or a call not to inline. It's made when the function is half way to hot.
 -- It also has the types eval saw table & box reads give, by the same pc, & calls, by the pc after the op, as an i31 of 1 for int, 2 for float & 4 for
 -- others or a wrong guess, | 8 once an op there took a slow path its JIT'd code left out (frame.slowfail).
+-- An Idx's i31 also has the entry number + 1 where it last found a string key, from bit 6 (frame.sawidx).
 -- After the bytecode's length + 1 it has that for each param, & for each local only the 4.
 -- lv says which locals with a guessed type are used later, a bit each by pc (frame.badentry)
 -- fails counts how often its JIT'd code had to leave inlined code, found a type it didn't guess, or took a slow
@@ -319,6 +323,14 @@ local emptyvals = M.global(M.ref(vals), false, function(f)
 	f:arraynewdefault(vals)
 end)
 
+-- The hidx of every table with a small hash part (at most SMALL slots in hash): one empty slot, never written.
+-- Such a table has no index, lookups look at each entry
+local emptyidx = M.global(M.ref(i32s), false, function(f)
+	f:i32(1)
+	f:arraynewdefault(i32s)
+end)
+local SMALL = 8
+
 local newtbl = func(M.ref(tbl), function(f)
 	f:i32(types.tbl)
 	f:call(nextid)
@@ -326,9 +338,8 @@ local newtbl = func(M.ref(tbl), function(f)
 	f:i32(0)
 	f:i32(0)
 	f:i32(0)
-	-- 4 pairs
-	f:i32(8)
-	f:arraynewdefault(vals)
+	f:loadg(emptyvals)
+	f:loadg(emptyidx)
 	f:i32(0)
 	f:loadg(emptyvals)
 	f:refnull(tbl)
@@ -338,8 +349,8 @@ end)
 -- For collectgarbage'count', see gc.gccount
 allocslots = M.global(i32, true)
 
--- A table with room for na array values & nh hash pairs.
--- The hash stays at most half full, like tblset keeps it
+-- A table with room for na array values & nh hash entries.
+-- hidx stays at most half full, like tblset keeps it. Up to SMALL slots there's no hidx
 local newtbln = func(i32, i32, M.ref(tbl), function(f, na, nh)
 	local cap = f:locals(i32)
 	f:load(nh)
@@ -366,10 +377,22 @@ local newtbln = func(i32, i32, M.ref(tbl), function(f, na, nh)
 	f:i32(0)
 	f:i32(0)
 	f:i32(0)
+	f:load(nh)
+	f:iff(M.ref(vals), function()
+		f:load(cap)
+		f:arraynewdefault(vals)
+	end, function()
+		f:loadg(emptyvals)
+	end)
 	f:load(cap)
-	f:i32(1)
-	f:shl()
-	f:arraynewdefault(vals)
+	f:i32(SMALL)
+	f:gtu()
+	f:iff(M.ref(i32s), function()
+		f:load(cap)
+		f:arraynewdefault(i32s)
+	end, function()
+		f:loadg(emptyidx)
+	end)
 	f:i32(0)
 	f:load(na)
 	f:iff(M.ref(vals), function()
@@ -515,6 +538,8 @@ return {
 	newstr = newstr,
 	strfrombytes = strfrombytes,
 	newtbl = newtbl,
+	emptyidx = emptyidx,
+	SMALL = SMALL,
 	newtbln = newtbln,
 	newtblsz = newtblsz,
 	newfunc = newfunc,
