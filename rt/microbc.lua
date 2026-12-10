@@ -477,6 +477,29 @@ mkMop('NewIdxWalkI', {
 	arg = {'obj', 'i64', 'obj'},
 	out = 'obj',
 })
+-- t[k] as a float in t's array part, unboxed, when IdxFHit gives 1 after it. JIT only
+mkMop('IdxGetF', {
+	stmt = true,
+	arg = {'obj', 'i64'},
+	out = 'f64',
+})
+mkMop('IdxFHit', {
+	stmt = true,
+	out = 'i32',
+})
+-- JIT only: push an object that has to be a float, checked & unboxed like a guess.
+-- When it isn't one the JIT'd function leaves to eval at the next op
+mkMop('PushGuardF', {
+	stmt = true,
+	arg = {'obj'},
+})
+-- NewIdxWalkI with a float value kept as an f64, stored in the table's farr when it can be
+mkMop('NewIdxWalkIF', {
+	stmt = true,
+	alloc = true,
+	arg = {'obj', 'i64', 'f64'},
+	out = 'obj',
+})
 -- IdxWalk & NewIdxWalk with a string key, JIT only
 mkMop('IdxWalkS', {
 	stmt = true,
@@ -1225,6 +1248,28 @@ op(bc.TblSet, function(b)
 	}, function(b)
 		b:If(Truthy(b:MetaGet(t, Str('__newindex'))), walk, function(b) b:Error('index', t, k) end)
 	end)
+end)
+-- Idx of a table by an int key, its value guessed a float & given unboxed: jit.lua uses this in place of the
+-- typed Idx { I, 'tbl' } when it guessed a float for the value (see vm.jitpieces)
+local idxf = mkblock(function(b)
+	local k = b:PopN(I)
+	local t = As(b:Pop(), 'tbl')
+	local x = b:IdxGetF(t, k)
+	b:If(b:IdxFHit(), function(b) b:PushN(x) end, function(b)
+		local v = b:IdxWalkI(t, k)
+		local recv = b:IdxSelf()
+		b:If(b:IdxCalls(),
+			function(b) b:CallMeta('norm', v, recv, NumObj(b, k)) end,
+			function(b) b:PushGuardF(v) end)
+	end)
+end)
+-- t is a table & the value a float, both keys & value kept unboxed
+top(bc.TblSet, { I, 'tbl', F }, function(b)
+	local k = b:PopN(I)
+	local t = As(b:Pop(), 'tbl')
+	local v = b:PopN(F)
+	local h = b:NewIdxWalkIF(t, k, v)
+	b:If(Truthy(h), function(b) b:CallMeta('none', h, b:IdxSelf(), NumObj(b, k), NumObj(b, v)) end)
 end)
 -- t is a table: no check for __newindex on another type. An int key the JIT has as an i64
 for _, kt in ipairs{ I, 'str', '*' } do
@@ -2470,6 +2515,7 @@ return {
 	mops = mops,
 	ops = ops,
 	tops = tops,
+	idxf = idxf,
 	broken = broken,
 	walk = walk,
 	builtins = builtins,
