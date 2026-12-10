@@ -29,6 +29,7 @@ V = M.eqref
 local bytes = M.array(M.mut(i8), { name = 'bytes' })
 local vals = M.array(M.mut(V), { name = 'vals' })
 local i32s = M.array(M.mut(i32), { name = 'i32s' })
+local f64s = M.array(M.mut(f64), { name = 'f64s' })
 
 local obj = M.struct({ { i8, name = 'type' } }, { name = 'obj', final = false })
 local int = M.struct({ { i8, name = 'type' }, { i64, name = 'val' } }, { name = 'int', super = obj })
@@ -53,6 +54,8 @@ local idobj = M.struct({ { i8, name = 'type' }, { i32, name = 'id' }, { i32, mut
 -- hidx is the index into hash: a power of 2 size, each slot 0 when empty or an entry number + 1.
 -- It's twice the entries hash has room for, or emptyidx when hash is small (see _table).
 -- Keys 1..asize live in arr[k-1] instead, arr can be longer than asize. len is the last length # found, a hint for the next one.
+-- farr is null or any length, indexed like arr: where arr[i] is fmark the value is the float farr[i], & then i < #farr.
+-- It lets JIT'd code store floats unboxed.
 -- noflags has a bit per metamethod name (frame.metabits), set when this table, as a metatable,
 -- was found to have no such field. Adding a key clears them all
 local tbl = M.struct(nil, { name = 'tbl', super = idobj })
@@ -67,6 +70,7 @@ tbl:define{
 	{ M.ref(i32s), mut = true, name = 'hidx' },
 	{ i32, mut = true, name = 'asize' },
 	{ M.ref(vals), mut = true, name = 'arr' },
+	{ M.refnull(f64s), mut = true, name = 'farr' },
 	{ M.refnull(tbl), mut = true, name = 'meta' },
 }
 -- JIT'd code for a function: (base, locbase, pc, bc, consts, frees, dargs, a1..aJITNARG) -> 0 when it switched frames,
@@ -169,6 +173,7 @@ local R = {
 	bytes = M.refnull(bytes),
 	vals = M.refnull(vals),
 	i32s = M.refnull(i32s),
+	f64s = M.refnull(f64s),
 	obj = M.refnull(obj),
 	int = M.refnull(int),
 	float = M.refnull(float),
@@ -193,6 +198,8 @@ local function newsingle(f)
 end
 gfalse = M.global(M.ref(obj), false, newsingle)
 gtrue = M.global(M.ref(obj), false, newsingle)
+-- In a table's arr, the value is in farr. Never seen outside tables
+local fmark = M.global(M.ref(obj), false, newsingle)
 
 -- Constant values, emitted inline
 local function lnil(f)
@@ -342,6 +349,7 @@ local newtbl = func(M.ref(tbl), function(f)
 	f:loadg(emptyidx)
 	f:i32(0)
 	f:loadg(emptyvals)
+	f:refnull(f64s)
 	f:refnull(tbl)
 	f:structnew(tbl)
 end)
@@ -401,9 +409,31 @@ local newtbln = func(i32, i32, M.ref(tbl), function(f, na, nh)
 	end, function()
 		f:loadg(emptyvals)
 	end)
+	f:refnull(f64s)
 	f:refnull(tbl)
 	f:structnew(tbl)
 end)
+-- With v, the value read from arr slot s of t, on the stack: leaves the Lua value.
+-- A float in farr is boxed & the box put in arr, so the slot isn't boxed again till the next unboxed store
+local function arrval(f, t, s, v)
+	f:tee(v)
+	f:loadg(fmark)
+	f:refeq()
+	f:iff(function()
+		f:load(t)
+		f:structget(tbl, 'farr')
+		f:load(s)
+		f:arrayget(f64s)
+		f:call(newf64)
+		f:store(v)
+		f:load(t)
+		f:structget(tbl, 'arr')
+		f:load(s)
+		f:load(v)
+		f:arrayset(vals)
+	end)
+	f:load(v)
+end
 -- newtbln with sz as na | nh << 16
 local newtblsz = func(i32, M.ref(tbl), function(f, sz)
 	f:load(sz)
@@ -499,6 +529,7 @@ return {
 	bytes = bytes,
 	vals = vals,
 	i32s = i32s,
+	f64s = f64s,
 	obj = obj,
 	int = int,
 	float = float,
@@ -538,6 +569,8 @@ return {
 	newstr = newstr,
 	strfrombytes = strfrombytes,
 	newtbl = newtbl,
+	fmark = fmark,
+	arrval = arrval,
 	emptyidx = emptyidx,
 	SMALL = SMALL,
 	newtbln = newtbln,

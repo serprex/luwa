@@ -837,6 +837,14 @@ defEmit('PushN', function(f, mop, ctx)
 	js.sp = js.sp + 1
 	js.top = math.max(js.top, js.sp)
 end)
+defEmit('PushGuardF', function(f, mop, ctx)
+	local js = assert(ctx.js, 'PushGuardF outside the JIT')
+	f:gap{ kind = 'push', sp = js.sp }
+	f:pop()
+	f:gap{ kind = 'guard', sp = js.sp + 1, rep = reps.f64, inner = f.scope - ctx.jitroot }
+	js.sp = js.sp + 1
+	js.top = math.max(js.top, js.sp)
+end)
 defEmit('ConstN', function(f, mop, ctx)
 	assert(ctx.js, 'ConstN outside the JIT')
 	f:gap{ kind = 'const', mop[1], rep = reps[mop[2]] }
@@ -1460,6 +1468,9 @@ callmop('IdxWalk', frame.idxget)
 callmop('NewIdxWalk', frame.idxset)
 callmop('IdxWalkI', frame.idxgeti)
 callmop('NewIdxWalkI', frame.idxseti)
+callmop('NewIdxWalkIF', frame.idxsetf)
+callmop('IdxGetF', frame.idxgetf)
+defEmit('IdxFHit', function(f) f:loadg(frame.idxfhit) end)
 callmop('IdxWalkS', frame.idxgets)
 callmop('NewIdxWalkS', frame.idxsets)
 callmop('StrConcat', _string.strconcat)
@@ -2608,6 +2619,7 @@ local function jitpieces(jm)
 			end
 		end
 	end
+	local idxfgen = genOp(ctx, ops.Idx, microbc.idxf)
 	-- ConcatN of n values for JIT'd code, see concatns below
 	local cblks, cgens = {}, {}
 	for n = 2, alloc.CONCATMAX do
@@ -2762,6 +2774,14 @@ local function jitpieces(jm)
 				end
 				vp.pat = pat
 				p.vars[i] = vp
+				-- jit.lua's version for an Idx value guessed a float, see microbc's idxf
+				if op == ops.Idx and #v.pat == 2 and v.pat[1] == 'i64' and v.pat[2] == 'tbl' then
+					local fp = piece(function() idxfgen({}) end)
+					fp.need, fp.top = -js.low, js.top
+					fp.fall = not js.dead and js.sp or nil
+					fp.slots = true
+					vp.typed, vp.res = fp, reps.f64
+				end
 			end
 		end
 	end
