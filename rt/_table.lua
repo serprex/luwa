@@ -558,6 +558,44 @@ local mcache = M.global(M.refnull(vals), true)
 local mcepochs = M.global(M.refnull(i32s), true)
 local mcepoch = M.global(i32, true)
 
+-- The JIT's cache for an Idx of a const string key (vm.jitpieces' idxk), ICN entries of 4 slots in icache, one per op:
+-- the metatable of a table missing the key, the key, the table a walk from there found it in, & its pair index as an i31.
+-- icepochs has each entry's epoch, as for mcache. icslot is where the op that called idxget last puts its walk, 0 for none.
+-- icnext is the next entry an op gets, from 1, they're reused once all are taken. A collect empties icache
+local ICN = 4096
+local icache = M.global(M.refnull(vals), true)
+local icepochs = M.global(M.refnull(i32s), true)
+local icslot = M.global(i32, true)
+local icnext = M.global(i32, true)
+
+-- An entry for a new op, as its index in icache
+local icnew = func(i32, function(f)
+	f:loadg(icache)
+	f:refisnull()
+	f:iff(function()
+		f:i32(ICN * 4)
+		f:arraynewdefault(vals)
+		f:storeg(icache)
+		f:i32(ICN)
+		f:arraynewdefault(i32s)
+		f:storeg(icepochs)
+	end)
+	f:loadg(icnext)
+	f:i32(1)
+	f:add()
+	f:storeg(icnext)
+	f:loadg(icnext)
+	f:i32(ICN)
+	f:geu()
+	f:iff(function()
+		f:i32(1)
+		f:storeg(icnext)
+	end)
+	f:loadg(icnext)
+	f:i32(2)
+	f:shl()
+end)
+
 -- New epoch when table tab has PROTO
 local function newepoch(f, tab)
 	f:load(tab)
@@ -1118,5 +1156,10 @@ return {
 	mcache = mcache,
 	mcepochs = mcepochs,
 	mcepoch = mcepoch,
+	ICN = ICN,
+	icache = icache,
+	icepochs = icepochs,
+	icslot = icslot,
+	icnew = icnew,
 	newepoch = newepoch,
 }

@@ -64,7 +64,7 @@ local gsec = M.global(i32, true)
 local JITMAX = 256 * 1024
 
 local KIND = { arg = 0, pc = 1, nop = 2, push = 3, pop = 4, peek = 5, flush = 6, jmp = 7,
-	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14, argty = 15, guard = 16 }
+	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14, argty = 15, guard = 16, icslot = 17 }
 -- Memory starts with 256 i32s, op number to where its record is (0 for no such op).
 -- A record is these i32s, in bytes from its start, followed by its gaps, GAP bytes each.
 -- A gap's fields are bytes, GSP signed, except GPOS which is 2 bytes
@@ -5982,6 +5982,11 @@ local body = func(R.functy, i32, function(f, fn)
 					slot()
 					f:store(q)
 					checkslot(slot, rep, function() gapi(GINNER) end, int(0))
+				end)
+			end)
+			case('icslot', function()
+				w:i32(function()
+					f:call(_table.icnew)
 				end)
 			end)
 			case('khash', function()
