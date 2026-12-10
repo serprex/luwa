@@ -64,7 +64,7 @@ local gsec = M.global(i32, true)
 local JITMAX = 256 * 1024
 
 local KIND = { arg = 0, pc = 1, nop = 2, push = 3, pop = 4, peek = 5, flush = 6, jmp = 7,
-	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14, argty = 15, guard = 16, icslot = 17 }
+	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14, argty = 15, guard = 16, icslot = 17, icj = 18, icjs = 19 }
 -- Memory starts with 256 i32s, op number to where its record is (0 for no such op).
 -- A record is these i32s, in bytes from its start, followed by its gaps, GAP bytes each.
 -- A gap's fields are bytes, GSP signed, except GPOS which is 2 bytes
@@ -220,7 +220,7 @@ local function image(jit)
 		put(op * 4, record(jit.ops[op], jit.oplen[op]))
 	end
 	-- the direct call & return pieces' records, & the inlined builtins', a list of them each (0 for none), see body
-	for _, k in ipairs{ 'nopiece', 'dcallt', 'leave', 'inret', 'idxk', 'idxkt', 'dcallstk', 'dcallall' } do
+	for _, k in ipairs{ 'nopiece', 'dcallt', 'leave', 'inret', 'idxk', 'idxkt', 'setk', 'setkt', 'dcallstk', 'dcallall' } do
 		L[k] = record(jit[k], 0)
 	end
 	for _, k in ipairs{ 'dcalls', 'drets', 'dchains', 'dcalls2', 'dcalls2n', 'icalls', 'vsels', 'dcalls3', 'concatns' } do
@@ -243,7 +243,7 @@ local function image(jit)
 			'pbase', 'lbase', 'callsget', 'callsset', 'wbguard', 'wbdone', 'undset', 'unlazy', 'lnil', 'vty', 'runframes', 'runframes2',
 			'i64ty', 'f64ty', 'boxint', 'boxflt', 'unboxint', 'unboxflt', 'unboxintx', 'unboxfltx',
 			'unboxints', 'unboxflts', 'inlfn', 'isnull', 'fnenter', 'fnleave', 'nilv', 'deoptcall', 'deoptloc', 'deoptend', 'peekn',
-			'failsite', 'isint', 'isflt', 'istbl', 'istbls', 'isi31', 'isbint', 'uni31', 'unbint', 'unbflt', 'fnty', 'setsite', 'getsite', 'ownfn', 'typefail', 'slowfail' } do
+			'failsite', 'isint', 'isflt', 'istbl', 'istbls', 'isi31', 'isbint', 'uni31', 'unbint', 'unbflt', 'fnty', 'setsite', 'getsite', 'ownfn', 'typefail', 'slowfail', 'icjload' } do
 		L[k] = blob(jit[k])
 	end
 	-- the copied rt funcs: their type indices, & their bodies each after its size
@@ -1403,6 +1403,8 @@ local body = func(R.functy, i32, function(f, fn)
 	local consts = f:locals(R.vals)
 	-- the guess of what each slot holds, see guess, & of the function an op calls
 	local kv, lkv = f:locals(R.vals, 2)
+	-- the const key of an Idx or TblSet that idxk or setk could take
+	local kc = f:locals(V)
 	local gv = f:locals(V)
 	local ir = f:locals(i32)
 	local nst = f:locals(R.i32s)
@@ -1433,6 +1435,8 @@ local body = func(R.functy, i32, function(f, fn)
 	local slow, xn, gskip = f:locals(i32, 3)
 	local xof, xcnt, xty = f:locals(R.i32s, 3)
 	local cfn = f:locals(R.functy)
+	-- for the icj gap
+	local ij = f:locals(i32)
 	-- the types without guesses, to tell the guessed ones
 	local T0 = f:locals(R.i32s)
 	-- Guesses, see the pass before the types pass. gt: the type guessed for the value each op pushes, gp: for each param.
@@ -4152,8 +4156,8 @@ local body = func(R.functy, i32, function(f, fn)
 					end)
 				end)
 			end)
-			-- an Idx right after the LoadConst of its key, a string. It takes the place of Idx's typed version too.
-			-- idxkt when the value indexed is a table
+			-- an Idx or TblSet right after the LoadConst of its key, a string: idxk or setk takes the place of
+			-- its typed version too. idxkt & setkt when the value indexed is a table
 			get(use, lo(k))
 			get(target, lo(k))
 			f:eqz()
@@ -4162,6 +4166,11 @@ local body = func(R.functy, i32, function(f, fn)
 			f:i32(bcops.Idx * 4)
 			f:i32load()
 			f:eq()
+			f:load(rec)
+			f:i32(bcops.TblSet * 4)
+			f:i32load()
+			f:eq()
+			f:bor()
 			f:band()
 			f:load(k)
 			f:i32(0)
@@ -4195,16 +4204,41 @@ local body = func(R.functy, i32, function(f, fn)
 						f:sub()
 						f:call(rd)
 						f:arrayget(vals)
+						f:tee(kc)
 						f:call(khash)
+						f:i32(0)
+						f:ne()
+						f:load(rec)
+						f:i32(bcops.Idx * 4)
+						f:i32load()
+						f:eq()
+						f:load(kc)
+						f:loadg(GS.__index)
+						f:refeq()
+						f:eqz()
+						f:bor()
+						f:band()
 						f:iff(function()
+							local function tt()
+								get(st, function()
+									f:load(dk)
+									f:i32(2)
+									f:sub()
+								end)
+								f:i32(TT)
+								f:eq()
+							end
 							f:i32(L.idxkt)
 							f:i32(L.idxk)
-							get(st, function()
-								f:load(dk)
-								f:i32(2)
-								f:sub()
-							end)
-							f:i32(TT)
+							tt()
+							f:select()
+							f:i32(L.setkt)
+							f:i32(L.setk)
+							tt()
+							f:select()
+							f:load(rec)
+							f:i32(bcops.Idx * 4)
+							f:i32load()
 							f:eq()
 							f:select()
 							f:store(vrec)
@@ -5988,6 +6022,33 @@ local body = func(R.functy, i32, function(f, fn)
 				w:i32(function()
 					f:call(_table.icnew)
 				end)
+			end)
+			-- the pair index where idxk looks first: from the entry eval last found the key at (frame.sawidx),
+			-- else icj's guess
+			case('icj', function()
+				f:load(cfn)
+				f:load(at)
+				f:i32(1)
+				f:add()
+				f:call(sawbits)
+				f:i32(6)
+				f:shrs()
+				f:tee(ij)
+				f:iff(function()
+					w:i32(function()
+						f:load(ij)
+						f:i32(1)
+						f:sub()
+						f:i32(1)
+						f:shl()
+					end)
+				end, function()
+					copyblob(f, L.icjload)
+				end)
+			end)
+			-- setk's: icj's guess
+			case('icjs', function()
+				copyblob(f, L.icjload)
 			end)
 			case('khash', function()
 				w:i32(function()
