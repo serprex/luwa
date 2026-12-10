@@ -799,6 +799,26 @@ defMop('Saw', function(mop, ctx)
 		f:call(frame.sawtype)
 	end)
 end)
+defMop('SawIdx', function(mop, ctx)
+	if ctx.jit or ctx.hooked then
+		return
+	end
+	local v, t, k = newreg(ctx, 'obj'), newreg(ctx, 'obj'), newreg(ctx, 'obj')
+	resolve(ctx, mop[1])
+	resolve(ctx, mop[2])
+	resolve(ctx, mop[3])
+	cg(ctx, function(f)
+		f:store(k.r)
+		f:store(t.r)
+		f:store(v.r)
+		f:load(ctx.fn.r)
+		f:load(ctx.pc.r)
+		f:load(v.r)
+		f:load(t.r)
+		f:load(k.r)
+		f:call(frame.sawidx)
+	end)
+end)
 -- JIT only: a value known to be of a type, it's the value
 defEmit('Known', function() end)
 -- JIT only, the typed ops' mops (microbc's tops). rep is how jit.lua numbers the types: 1 i64, 2 f64
@@ -2475,7 +2495,7 @@ local function jitpieces(jm)
 	-- for idxk
 	local ikey = f:locals(V)
 	local iarr = f:locals(R.vals)
-	local ipair = f:locals(i32)
+	local ipair, iic = f:locals(i32, 2)
 	local ik1 = f:locals(V)
 	local ccode = f:locals(R.jitfty)
 	-- the frames it started with, & gstack while writing back, see wbguard
@@ -3704,9 +3724,11 @@ local function jitpieces(jm)
 	end)
 	local inret = slotpiece(function() js.dead = true end)
 	local nopiece = slotpiece(function() end)
-	-- Idx when the key is a const string just pushed: looks in the first 2 pairs idxget would, & gives the value when
-	-- one has the key & it's not nil. Else frame.icmiss looks in t, then in the op's entry of _table's icache.
-	-- When neither says, it's Idx's version for a string key, which fills the entry. The khash gap is i32.const of the key's hash * 2, the icslot gap the entry's index in icache.
+	-- Idx when the key is a const string just pushed: looks at one entry in t's hash, & gives the value when that entry
+	-- has the key & it's not nil. The icj gap says which: a const, the entry eval last found the key at, else the
+	-- op's guess in _table's icj. Else frame.icmiss looks in t, then in the op's entry of _table's icache.
+	-- When neither says, it's Idx's version for a string key, which fills the entry.
+	-- The icslot gap is the op's entry's index in icache.
 	-- idxkt is for a value known to be a table
 	local idxs, idxst
 	for i, v in ipairs(microbc.tops[ops.Idx]) do
@@ -3733,63 +3755,46 @@ local function jitpieces(jm)
 					f:refcast(R.tbl)
 					f:structget(tbl, 'hash')
 					f:store(iarr)
-					f:gap{ kind = 'khash' }
+					f:gap{ kind = 'icslot' }
 					f:push(i32)
-					f:load(iarr)
-					f:arraylen()
-					f:i32(1)
-					f:sub()
-					f:band()
-					f:store(ipair)
-					f:block(function(found)
-						f:block(function(miss)
-							f:load(iarr)
-							f:load(ipair)
-							f:arrayget(vals)
-							f:tee(ik1)
-							f:load(ikey)
-							f:refeq()
-							f:brif(found)
-							f:load(ik1)
-							f:refisnull()
-							f:brif(miss)
-							f:load(iarr)
-							f:load(ipair)
-							f:i32(2)
-							f:add()
-							f:load(iarr)
-							f:arraylen()
-							f:i32(1)
-							f:sub()
-							f:band()
-							f:tee(ipair)
-							f:arrayget(vals)
-							f:load(ikey)
-							f:refeq()
-							f:brif(found)
-						end)
-						f:load(tv)
-						f:refcast(R.tbl)
-						f:load(ikey)
-						f:gap{ kind = 'icslot' }
+					f:store(iic)
+					f:block(function(miss)
+						f:gap{ kind = 'icj' }
 						f:push(i32)
-						f:call(frame.icmiss)
-						f:tee(tv)
-						f:refisnull()
+						f:tee(ipair)
+						f:load(iarr)
+						f:arraylen()
+						f:geu()
+						f:brif(miss)
+						f:load(iarr)
+						f:load(ipair)
+						f:arrayget(vals)
+						f:load(ikey)
+						f:refeq()
 						f:eqz()
-						f:brif(hit)
-						f:loadg(frame.icnil)
-						f:brif(hit)
-						f:br(slow)
+						f:brif(miss)
+						f:load(iarr)
+						f:load(ipair)
+						f:i32(1)
+						f:add()
+						f:arrayget(vals)
+						f:tee(ik1)
+						f:refisnull()
+						f:brif(miss)
+						f:load(ik1)
+						f:store(tv)
+						f:br(hit)
 					end)
-					f:load(iarr)
-					f:load(ipair)
-					f:i32(1)
-					f:add()
-					f:arrayget(vals)
+					f:load(tv)
+					f:refcast(R.tbl)
+					f:load(ikey)
+					f:load(iic)
+					f:call(frame.icmiss)
 					f:tee(tv)
 					f:refisnull()
 					f:eqz()
+					f:brif(hit)
+					f:loadg(frame.icnil)
 					f:brif(hit)
 				end)
 				js.sp = 0
@@ -3807,6 +3812,87 @@ local function jitpieces(jm)
 		end)
 	end) end
 	local idxk, idxkt = idxkp(false), idxkp(true)
+	-- TblSet when the key is a const string just pushed: when the entry the icjs gap guesses (the op's in _table's icj)
+	-- has the key & a non nil value, sets it there. Else frame.setkmiss, else TblSet's version for a string key.
+	-- jit.lua doesn't use it for __index, setting that can change a walk a cache has.
+	-- setkt is for a value known to be a table
+	local tsets, tsetst
+	for i, v in ipairs(microbc.tops[ops.TblSet]) do
+		if v.pat[1] == 'str' and v.pat[2] == 'tbl' then
+			tsetst = tgens[ops.TblSet][i]
+		elseif #v.pat == 1 and v.pat[1] == 'str' then
+			tsets = tgens[ops.TblSet][i]
+		end
+	end
+	local function setkp(known) return slotpiece(function()
+		f:block(function(done)
+			f:block(function(slow)
+				gpop()
+				f:store(ikey)
+				gpop()
+				f:tee(tv)
+				if not known then
+					f:reftest(M.ref(tbl))
+					f:eqz()
+					f:brif(slow)
+					f:load(tv)
+				end
+				f:refcast(R.tbl)
+				f:structget(tbl, 'hash')
+				f:store(iarr)
+				gpop()
+				f:store(ik1)
+				f:gap{ kind = 'icslot' }
+				f:push(i32)
+				f:store(iic)
+				f:block(function(miss)
+					f:gap{ kind = 'icjs' }
+					f:push(i32)
+					f:tee(ipair)
+					f:load(iarr)
+					f:arraylen()
+					f:geu()
+					f:brif(miss)
+					f:load(iarr)
+					f:load(ipair)
+					f:arrayget(vals)
+					f:load(ikey)
+					f:refeq()
+					f:eqz()
+					f:brif(miss)
+					f:load(iarr)
+					f:load(ipair)
+					f:i32(1)
+					f:add()
+					f:tee(ipair)
+					f:arrayget(vals)
+					f:refisnull()
+					f:brif(miss)
+					f:load(iarr)
+					f:load(ipair)
+					f:load(ik1)
+					f:arrayset(vals)
+					f:br(done)
+				end)
+				f:load(tv)
+				f:refcast(R.tbl)
+				f:load(ikey)
+				f:load(ik1)
+				f:load(iic)
+				f:call(frame.setkmiss)
+				f:brif(done)
+			end)
+			js.sp = 0
+			if known then
+				tsetst({})
+			else
+				tsets({})
+			end
+		end)
+		js.dead = false
+		js.sp = -3
+	end) end
+	local setk, setkt = setkp(false), setkp(true)
 	for argc = 0, alloc.JITNARG do
 		dcalls[argc + 1] = slotpiece(function() dcall(argc) end)
 	end
@@ -4116,6 +4202,17 @@ local function jitpieces(jm)
 		f:refnull(functy)
 		f:pop()
 	end)
+	-- for idxk's icj gap: the pair index of the entry icj guesses
+	local icjload = snippet(function()
+		f:loadg(_table.icj)
+		f:load(iic)
+		f:i32(2)
+		f:shru()
+		f:arrayget(alloc.i32s)
+		f:i32(1)
+		f:shl()
+		f:pop()
+	end)
 	local typefail = snippet(function()
 		f:push(R.functy)
 		f:push(i32)
@@ -4225,6 +4322,8 @@ local function jitpieces(jm)
 		nopiece = nopiece,
 		idxk = idxk,
 		idxkt = idxkt,
+		setk = setk,
+		setkt = setkt,
 		dcallt = dcallt,
 		dcallstk = dcallstkp,
 		dcallall = dcallallp,
@@ -4262,6 +4361,7 @@ local function jitpieces(jm)
 		getsite = getsite,
 		ownfn = ownfn,
 		typefail = typefail,
+		icjload = icjload,
 		slowfail = slowfail,
 		isint = isint,
 		isflt = isflt,

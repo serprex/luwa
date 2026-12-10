@@ -1183,7 +1183,7 @@ local std_objid = func(function(f)
 	f:call(tmppush)
 end)
 
--- _luwa.tblnew(na, nh): a table with room for na array values & nh hash pairs, for table.create
+-- _luwa.tblnew(na, nh): a table with room for na array values & nh hash entries, for table.create
 local std_tblnew = func(function(f)
 	local t = f:locals(R.tbl)
 	intparam(f, 0, function() f:i32(0) end)

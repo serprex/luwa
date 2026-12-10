@@ -817,6 +817,8 @@ local function branchtype(blocks, hasDefault)
 end
 -- eval notes the value's type for the JIT, see alloc.jitcell
 mkMop('Saw', { stmt = true, arg = {'obj'} })
+-- Saw for an Idx: the value, the table & the key
+mkMop('SawIdx', { stmt = true, arg = {'obj', 'obj', 'obj'} })
 local IfMop = mkMop('If', {
 	stmt = true,
 	arg = { 'i32' },
@@ -1763,7 +1765,7 @@ op(bc.Idx, function(b)
 	b:If(b:IdxCalls(),
 		function(b) b:CallMeta('norm', v, recv, k) end,
 		function(b)
-			b:Saw(v)
+			b:SawIdx(v, t, k)
 			b:Push(v)
 		end)
 end)
