@@ -988,7 +988,8 @@ end
 -- tops[code] is a list of { pat, blk }. pat lists the types of the values the op pops, top first,
 -- with pat.l the type of the local or param in arg 0 & pat.c of the const in arg 0.
 -- A type is 'i64' (an int), 'f64' (a float), '*' (anything), or one of these kept as an object:
--- 'tru' (not nil or false), 'fal' (nil or false), 'nil', 'nonnil', 'str' (a string). These versions have no type checks.
+-- 'tru' (not nil or false), 'fal' (nil or false), 'nil', 'nonnil', 'str' (a string), 'tbl' (a table).
+-- These versions have no type checks.
 -- A version for objects comes after the i64 & f64 ones, as the first that fits is used
 local tops = {}
 local function top(code, pat, fn)
@@ -1223,6 +1224,23 @@ op(bc.TblSet, function(b)
 		b:If(Truthy(b:MetaGet(t, Str('__newindex'))), walk, function(b) b:Error('index', t, k) end)
 	end)
 end)
+-- t is a table: no check for __newindex on another type. An int key the JIT has as an i64
+for _, kt in ipairs{ I, 'str', '*' } do
+	top(bc.TblSet, { kt, 'tbl' }, function(b)
+		local k = kt == I and b:PopN(I) or b:Pop()
+		local t = As(b:Pop(), 'tbl')
+		local v = b:Pop()
+		local h
+		if kt == I then
+			h = b:NewIdxWalkI(t, k, v)
+		elseif kt == 'str' then
+			h = b:NewIdxWalkS(t, As(k, 'str'), v)
+		else
+			h = b:NewIdxWalk(t, k, v)
+		end
+		b:If(Truthy(h), function(b) b:CallMeta('none', h, b:IdxSelf(), kt == I and NumObj(b, k) or k, v) end)
+	end)
+end
 -- int key the JIT has as an i64, boxed only for a metamethod or an error
 top(bc.TblSet, { I }, function(b)
 	local k = b:PopN(I)
@@ -1749,6 +1767,25 @@ op(bc.Idx, function(b)
 			b:Push(v)
 		end)
 end)
+-- t is a table: no check that it can be indexed. An int key the JIT has as an i64
+for _, kt in ipairs{ I, 'str', '*' } do
+	top(bc.Idx, { kt, 'tbl' }, function(b)
+		local k = kt == I and b:PopN(I) or b:Pop()
+		local t = As(b:Pop(), 'tbl')
+		local v
+		if kt == I then
+			v = b:IdxWalkI(t, k)
+		elseif kt == 'str' then
+			v = b:IdxWalkS(t, As(k, 'str'))
+		else
+			v = b:IdxWalk(t, k)
+		end
+		local recv = b:IdxSelf()
+		b:If(b:IdxCalls(),
+			function(b) b:CallMeta('norm', v, recv, kt == I and NumObj(b, k) or k) end,
+			function(b) b:Push(v) end)
+	end)
+end
 top(bc.Idx, { I }, function(b)
 	local k = b:PopN(I)
 	local t = b:Pop()
