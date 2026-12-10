@@ -14,6 +14,7 @@ local alloc = require 'alloc'
 local tbl, vals, i32s, int, float, R, typeof, types = alloc.tbl, alloc.vals, alloc.i32s, alloc.int, alloc.float, alloc.R, alloc.typeof, alloc.types
 
 local emptyidx, SMALL = alloc.emptyidx, alloc.SMALL
+local arrval = alloc.arrval
 
 local _obj = require 'obj'
 local hash, eq, hashi64 = _obj.hash, _obj.eq, _obj.hashi64
@@ -952,6 +953,7 @@ end)
 local tblget = func(R.tbl, V, V, function(f, tab, key)
 	local s = f:locals(i32)
 	local fl = f:locals(f64)
+	local v = f:locals(V)
 	keyslot(f, key, fl)
 	f:tee(s)
 	f:load(tab)
@@ -962,6 +964,7 @@ local tblget = func(R.tbl, V, V, function(f, tab, key)
 		f:structget(tbl, 'arr')
 		f:load(s)
 		f:arrayget(vals)
+		arrval(f, tab, s, v)
 		f:ret()
 	end)
 	getter(f, tab, function()
@@ -976,6 +979,8 @@ end)
 
 -- t[x] for an integer x, without making an int object
 local tblgeti = func(R.tbl, i64, V, function(f, tab, x)
+	local s = f:locals(i32)
+	local v = f:locals(V)
 	f:load(x)
 	f:i64(1)
 	f:sub()
@@ -990,7 +995,9 @@ local tblgeti = func(R.tbl, i64, V, function(f, tab, x)
 		f:i32wrap()
 		f:i32(1)
 		f:sub()
+		f:tee(s)
 		f:arrayget(vals)
+		arrval(f, tab, s, v)
 		f:ret()
 	end)
 	getter(f, tab, function()
@@ -1160,6 +1167,7 @@ local nextat = M.global(i32, true)
 -- nil, key when key isn't in the table. The array comes first, its keys are slot+1. Then the hash's entries in order
 local tblnext = func(R.tbl, V, { V, V }, function(f, tab, key)
 	local arr = f:locals(R.vals)
+	local v = f:locals(V)
 	local i, n, s, asz = f:locals(i32, 4)
 	local fl = f:locals(f64)
 	f:load(tab)
@@ -1249,6 +1257,7 @@ local tblnext = func(R.tbl, V, { V, V }, function(f, tab, key)
 			f:load(arr)
 			f:load(s)
 			f:arrayget(vals)
+			arrval(f, tab, s, v)
 			f:ret()
 		end)
 	end)
