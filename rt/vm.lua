@@ -524,9 +524,9 @@ defMop('SetBox', function(mop, ctx)
 	end)
 end)
 local objconst = { [NIL] = lnil, [FALSE] = lfalse, [TRUE] = ltrue }
--- The sets of types microbc's tops name, as bits: 1 int, 2 float, 4 nil, 8 false, 16 string, 32 others
+-- The sets of types microbc's tops name, as bits: 1 int, 2 float, 4 nil, 8 false, 16 string, 32 others, 64 table
 -- (see jit.lua's TI & co)
-local factset = { i64 = 1, f64 = 2, ['*'] = 63, tru = 51, fal = 12, ['nil'] = 4, nonnil = 59, str = 16 }
+local factset = { i64 = 1, f64 = 2, ['*'] = 127, tru = 115, fal = 12, ['nil'] = 4, nonnil = 123, str = 16, tbl = 64 }
 -- What the JIT's types pass can know of object x pushed: a set of types, 0 when it's anything.
 -- Numbers as objects are 3, as 1 & 2 are for unboxed ones
 local objfacts = { [NIL] = 4, [FALSE] = 8, [TRUE] = 32 }
@@ -544,7 +544,9 @@ local function factsof(x)
 		t = a ~= 0 and b ~= 0 and a | b or 0
 	elseif x.out == 'str' then
 		t = 16
-	elseif x.op == m.MakeClosure or x.out == 'tbl' then
+	elseif x.out == 'tbl' then
+		t = 64
+	elseif x.op == m.MakeClosure then
 		t = 32
 	elseif x.out == 'int' or x.out == 'float' then
 		t = 3
@@ -552,7 +554,7 @@ local function factsof(x)
 	if t == 1 or t == 2 then
 		t = 3
 	end
-	return t == 63 and 0 or t
+	return t == 127 and 0 or t
 end
 defEmit('Obj', function(f, mop)
 	assert(objconst[mop[1]], 'Obj: unknown constant')(f)
@@ -2704,8 +2706,8 @@ local function jitpieces(jm)
 			end
 		end)
 		oplen[op] = len
-		-- typed versions: the pattern packed 6 bits a type, the set of types it takes (see jit.lua's TI & co),
-		-- the pops' types first (top first), then the local's at bit 18 & the const's at bit 24.
+		-- typed versions: the pattern packed 7 bits a type, the set of types it takes (see jit.lua's TI & co),
+		-- the pops' types first (top first), then the local's at bit 21 & the const's at bit 28.
 		-- They have to use the stack like the op does, so they fit in its place
 		local tys = factset
 		if tgens[op] then
@@ -2720,9 +2722,9 @@ local function jitpieces(jm)
 				assert(vp.need == p.need and vp.top == p.top and (vp.fall == p.fall or not vp.fall),
 					'typed op uses the stack unlike its op')
 				-- all 5 anything to start with
-				local pat = (1 << 30) - 1
+				local pat = (1 << 35) - 1
 				local function setpat(j, t)
-					pat = pat & ~(63 << 6 * j) | assert(tys[t]) << 6 * j
+					pat = pat & ~(127 << 7 * j) | assert(tys[t]) << 7 * j
 				end
 				assert(#v.pat <= 3, 'typed op looks at more than 3 pops')
 				for j, t in ipairs(v.pat) do
@@ -3702,8 +3704,17 @@ local function jitpieces(jm)
 	local inret = slotpiece(function() js.dead = true end)
 	local nopiece = slotpiece(function() end)
 	-- Idx when the key is a const string just pushed: looks in the first 2 pairs idxget would, & gives the value when
-	-- one has the key & it's not nil. Else it's the normal Idx. The khash gap is i32.const of the key's hash * 2
-	local idxk = slotpiece(function()
+	-- one has the key & it's not nil. Else it's Idx's version for a string key. The khash gap is i32.const of the
+	-- key's hash * 2. idxkt is for a value known to be a table
+	local idxs, idxst
+	for i, v in ipairs(microbc.tops[ops.Idx]) do
+		if v.pat[1] == 'str' and v.pat[2] == 'tbl' then
+			idxst = tgens[ops.Idx][i]
+		elseif #v.pat == 1 and v.pat[1] == 'str' then
+			idxs = tgens[ops.Idx][i]
+		end
+	end
+	local function idxkp(known) return slotpiece(function()
 		f:block(function(done)
 			f:block(function(hit)
 				f:block(function(slow)
@@ -3711,10 +3722,12 @@ local function jitpieces(jm)
 					f:store(ikey)
 					gpop()
 					f:tee(tv)
-					f:reftest(M.ref(tbl))
-					f:eqz()
-					f:brif(slow)
-					f:load(tv)
+					if not known then
+						f:reftest(M.ref(tbl))
+						f:eqz()
+						f:brif(slow)
+						f:load(tv)
+					end
 					f:refcast(R.tbl)
 					f:structget(tbl, 'hash')
 					f:tee(iarr)
@@ -3758,7 +3771,11 @@ local function jitpieces(jm)
 					f:brif(hit)
 				end)
 				js.sp = 0
-				gens[ops.Idx]({})
+				if known then
+					idxst({})
+				else
+					idxs({})
+				end
 				f:br(done)
 			end)
 			js.dead = false
@@ -3766,7 +3783,8 @@ local function jitpieces(jm)
 			f:load(tv)
 			gpush()
 		end)
-	end)
+	end) end
+	local idxk, idxkt = idxkp(false), idxkp(true)
 	for argc = 0, alloc.JITNARG do
 		dcalls[argc + 1] = slotpiece(function() dcall(argc) end)
 	end
@@ -3989,6 +4007,29 @@ local function jitpieces(jm)
 		end)
 		f:pop()
 	end) end
+	-- a table guess for a param or local read on entry (see jit.lua's tk): the value stays, & another type is only
+	-- fine when it isn't used
+	local istbls = snippet(function()
+		f:push(V)
+		f:store(tv)
+		f:load(tv)
+		f:reftest(M.ref(tbl))
+		f:eqz()
+		f:iff(function()
+			f:load(entrystack)
+			f:load(ctx.base.r)
+			f:load(ctx.pc.r)
+			f:load(cbase)
+			f:call(frame.badentry)
+			f:eqz()
+			f:iff(function()
+				f:i32(3)
+				f:ret()
+			end)
+		end)
+		f:load(tv)
+		f:pop()
+	end)
 	-- For functions inlined into this one, see jit.lua.
 	-- inlfn: (value, id) to the function or null, isnull: is it null
 	local inlfn = snippet(function()
@@ -4090,6 +4131,42 @@ local function jitpieces(jm)
 		f:reftest(M.ref(float))
 		f:pop()
 	end)
+	local istbl = snippet(function()
+		f:push(V)
+		f:reftest(M.ref(tbl))
+		f:pop()
+	end)
+	-- For jit.lua's checkslot, which tests & unboxes a guessed value in one go:
+	-- is an object an i31, an int box, & the i64 or f64 of an i31, an int box or a float box
+	local isi31 = snippet(function()
+		f:push(V)
+		f:reftest(M.ref(M.heap.i31))
+		f:pop()
+	end)
+	local isbint = snippet(function()
+		f:push(V)
+		f:reftest(M.ref(int))
+		f:pop()
+	end)
+	local uni31 = snippet(function()
+		f:push(V)
+		f:refcast(M.ref(M.heap.i31))
+		f:i31gets()
+		f:i64extends()
+		f:pop()
+	end)
+	local unbint = snippet(function()
+		f:push(V)
+		f:refcast(M.ref(int))
+		f:structget(int, 'val')
+		f:pop()
+	end)
+	local unbflt = snippet(function()
+		f:push(V)
+		f:refcast(M.ref(float))
+		f:structget(float, 'val')
+		f:pop()
+	end)
 	local fnty = {}
 	jm:encodevt(fnty, R.functy)
 	-- the locals' declarations, without their count: the JIT adds one for Lua's params & locals
@@ -4125,6 +4202,7 @@ local function jitpieces(jm)
 		dcalls2n = dcalls2n,
 		nopiece = nopiece,
 		idxk = idxk,
+		idxkt = idxkt,
 		dcallt = dcallt,
 		dcallstk = dcallstkp,
 		dcallall = dcallallp,
@@ -4165,6 +4243,13 @@ local function jitpieces(jm)
 		slowfail = slowfail,
 		isint = isint,
 		isflt = isflt,
+		istbl = istbl,
+		istbls = istbls,
+		isi31 = isi31,
+		isbint = isbint,
+		uni31 = uni31,
+		unbint = unbint,
+		unbflt = unbflt,
 		fnty = bytestr(fnty, 1, #fnty),
 		-- 0 based local indices. Lua's params & locals come after all of these
 		loc0 = #f.localty,
