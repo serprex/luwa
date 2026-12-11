@@ -1,6 +1,6 @@
 {
   "name": "luwa",
-  "version": "0.0.1",
+  "version": "5.5.1",
   "description": "Lua WASM JIT",
   "readme": "readme.md",
   "repository": {

@@ -54,6 +54,8 @@ local idobj = M.struct({ { i8, name = 'type' }, { i32, name = 'id' }, { i32, mut
 -- hidx is the index into hash: a power of 2 size, each slot 0 when empty or an entry number + 1.
 -- It's twice the entries hash has room for, or emptyidx when hash is small (see _table).
 -- Keys 1..asize live in arr[k-1] instead, arr can be longer than asize. len is the last length # found, a hint for the next one.
+-- hmax is at least the biggest integer key in 1..2^30 that hash has, 0 when it has none, so an append past it
+-- doesn't look in hash for the next key.
 -- farr is null or any length, indexed like arr: where arr[i] is fmark the value is the float farr[i], & then i < #farr.
 -- It lets JIT'd code store floats unboxed.
 -- noflags has a bit per metamethod name (frame.metabits), set when this table, as a metatable,
@@ -65,6 +67,7 @@ tbl:define{
 	{ i32, mut = true, name = 'mark' },
 	{ i32, mut = true, name = 'len' },
 	{ i32, mut = true, name = 'hlen' },
+	{ i32, mut = true, name = 'hmax' },
 	{ i32, mut = true, name = 'noflags' },
 	{ M.ref(vals), mut = true, name = 'hash' },
 	{ M.ref(i32s), mut = true, name = 'hidx' },
@@ -345,6 +348,7 @@ local newtbl = func(M.ref(tbl), function(f)
 	f:i32(0)
 	f:i32(0)
 	f:i32(0)
+	f:i32(0)
 	f:loadg(emptyvals)
 	f:loadg(emptyidx)
 	f:i32(0)
@@ -381,6 +385,7 @@ local newtbln = func(i32, i32, M.ref(tbl), function(f, na, nh)
 	end)
 	f:i32(types.tbl)
 	f:call(nextid)
+	f:i32(0)
 	f:i32(0)
 	f:i32(0)
 	f:i32(0)
