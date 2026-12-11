@@ -1015,7 +1015,8 @@ end
 -- tops[code] is a list of { pat, blk }. pat lists the types of the values the op pops, top first,
 -- with pat.l the type of the local or param in arg 0 & pat.c of the const in arg 0.
 -- A type is 'i64' (an int), 'f64' (a float), '*' (anything), or one of these kept as an object:
--- 'tru' (not nil or false), 'fal' (nil or false), 'nil', 'nonnil', 'str' (a string), 'tbl' (a table).
+-- 'tru' (not nil or false), 'fal' (nil or false), 'nil', 'nonnil', 'str' (a string), 'tbl' (a table),
+-- 'num' (an int or a float).
 -- These versions have no type checks.
 -- A version for objects comes after the i64 & f64 ones, as the first that fits is used
 local tops = {}
@@ -1026,7 +1027,7 @@ local function top(code, pat, fn)
 	tops[code] = list
 	list[#list+1] = { pat = pat, blk = blk }
 end
-local I, F = 'i64', 'f64'
+local I, F, N = 'i64', 'f64', 'num'
 local Tru, Fal, Nil1, NonNil = 'tru', 'fal', 'nil', 'nonnil'
 -- int & float pairs, as x's type & y's type
 local numpairs = { {I, I}, {F, F}, {I, F}, {F, I} }
@@ -1546,6 +1547,46 @@ local function binmathop(code, floatlogic, intlogic, metamethod, zero)
 			else
 				b:PushN(floatlogic(tx == I and Int64Flt(x) or x, ty == I and Int64Flt(y) or y))
 			end
+		end)
+	end
+	if zero then
+		return
+	end
+	-- a number kept as an object (N) with another number. These come after the I & F pairs, as a version for N
+	-- fits an I or an F too.
+	-- val calls fn(b, v, isint) with x's value: an i64 for an int, else an f64
+	local function val(b, x, t, fn)
+		if t == I then
+			fn(b, x, true)
+		elseif t == F then
+			fn(b, x, false)
+		else
+			b:Typeck({x}, {
+				{types.float, function(b, x) fn(b, LoadFlt(x), false) end},
+			}, function(b) fn(b, LoadInt(As(x, 'int')), true) end)
+		end
+	end
+	local function f64(v, isint)
+		return isint and Int64Flt(v) or v
+	end
+	-- Div & Pow give a float for ints too
+	local fltres = intlogic ~= floatlogic
+	for _, c in ipairs{ {N, F}, {F, N}, {N, I}, {I, N}, {N, N} } do
+		local tx, ty = c[1], c[2]
+		top(code, { ty, tx }, function(b)
+			local y = ty == N and b:Pop() or b:PopN(ty)
+			local x = tx == N and b:Pop() or b:PopN(tx)
+			val(b, x, tx, function(b, x, xint)
+				val(b, y, ty, function(b, y, yint)
+					if tx == F or ty == F or fltres then
+						b:PushN(floatlogic(f64(x, xint), f64(y, yint)))
+					elseif xint and yint then
+						b:Push(Known(NumObj(b, intlogic(x, y)), N))
+					else
+						b:Push(Known(NumObj(b, floatlogic(f64(x, xint), f64(y, yint))), N))
+					end
+				end)
+			end)
 		end)
 	end
 end

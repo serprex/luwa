@@ -525,8 +525,8 @@ defMop('SetBox', function(mop, ctx)
 end)
 local objconst = { [NIL] = lnil, [FALSE] = lfalse, [TRUE] = ltrue }
 -- The sets of types microbc's tops name, as bits: 1 int, 2 float, 4 nil, 8 false, 16 string, 32 others, 64 table
--- (see jit.lua's TI & co)
-local factset = { i64 = 1, f64 = 2, ['*'] = 127, tru = 115, fal = 12, ['nil'] = 4, nonnil = 123, str = 16, tbl = 64 }
+-- (see jit.lua's TI & co). num is 3, an int or a float kept as an object
+local factset = { i64 = 1, f64 = 2, num = 3, ['*'] = 127, tru = 115, fal = 12, ['nil'] = 4, nonnil = 123, str = 16, tbl = 64 }
 -- What the JIT's types pass can know of object x pushed: a set of types, 0 when it's anything.
 -- Numbers as objects are 3, as 1 & 2 are for unboxed ones
 local objfacts = { [NIL] = 4, [FALSE] = 8, [TRUE] = 32 }
@@ -4172,6 +4172,34 @@ local function jitpieces(jm)
 		f:load(tv)
 		f:pop()
 	end)
+	-- a slot guessed a number kept as an object (TI | TF in jit.lua), read on entry: the same for any number
+	local isnums = snippet(function()
+		f:push(V)
+		f:store(tv)
+		f:load(tv)
+		f:reftest(M.ref(M.heap.i31))
+		f:load(tv)
+		f:reftest(M.ref(int))
+		f:bor()
+		f:load(tv)
+		f:reftest(M.ref(float))
+		f:bor()
+		f:eqz()
+		f:iff(function()
+			f:load(entrystack)
+			f:load(ctx.base.r)
+			f:load(ctx.pc.r)
+			f:load(cbase)
+			f:call(frame.badentry)
+			f:eqz()
+			f:iff(function()
+				f:i32(3)
+				f:ret()
+			end)
+		end)
+		f:load(tv)
+		f:pop()
+	end)
 	-- For functions inlined into this one, see jit.lua.
 	-- inlfn: (value, id) to the function or null, isnull: is it null
 	local inlfn = snippet(function()
@@ -4255,6 +4283,16 @@ local function jitpieces(jm)
 		f:load(ctx.base.r)
 		f:load(cbase)
 		f:call(frame.typefail)
+	end)
+	-- the same for a guessed value on top of the Lua stack, see frame.typefailtop
+	local typefailtop = snippet(function()
+		f:push(R.functy)
+		f:push(i32)
+		f:store(cbase)
+		f:load(entrystack)
+		f:load(ctx.base.r)
+		f:load(cbase)
+		f:call(frame.typefailtop)
 	end)
 	-- an op took a slow path left out of its code, see frame.slowfail. The site is on the stack
 	local slowfail = snippet(function()
@@ -4395,12 +4433,14 @@ local function jitpieces(jm)
 		getsite = getsite,
 		ownfn = ownfn,
 		typefail = typefail,
+		typefailtop = typefailtop,
 		icjload = icjload,
 		slowfail = slowfail,
 		isint = isint,
 		isflt = isflt,
 		istbl = istbl,
 		istbls = istbls,
+		isnums = isnums,
 		isi31 = isi31,
 		isbint = isbint,
 		uni31 = uni31,
