@@ -87,6 +87,9 @@ local JITNARG, JITNRES, JITNCHAIN = 6, 4, 3
 local JITDSH = 8
 -- Most values one ConcatN joins, a longer chain of .. is split into more ConcatNs (see lcode's concatchain)
 local CONCATMAX = 16
+-- Most positional fields a table constructor's Append can set from JIT'd code's slots, see frame.tblfill
+-- 15 is vm.lua's 16 slots less the one the table takes
+local FILLMAX = 15
 local jitparams = { i32, i32, i32, M.refnull(bytes), M.refnull(vals), M.refnull(vals), i32 }
 for i = 1, JITNARG do
 	jitparams[#jitparams+1] = V
@@ -547,6 +550,7 @@ return {
 	JITNARG = JITNARG,
 	JITDSH = JITDSH,
 	CONCATMAX = CONCATMAX,
+	FILLMAX = FILLMAX,
 	JITNCHAIN = JITNCHAIN,
 	JITNRES = JITNRES,
 	jitcell = jitcell,

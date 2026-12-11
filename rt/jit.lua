@@ -225,7 +225,7 @@ local function image(jit)
 	for _, op in ipairs(oplist) do
 		put(op * 4, record(jit.ops[op], jit.oplen[op]))
 	end
-	local lists = { 'dcalls', 'drets', 'dchains', 'dcalls2', 'dcalls2k', 'dcalls2n', 'icalls', 'vsels', 'dcalls3', 'concatns', 'dcallvs' }
+	local lists = { 'dcalls', 'drets', 'dchains', 'dcalls2', 'dcalls2k', 'dcalls2n', 'icalls', 'vsels', 'dcalls3', 'concatns', 'appendks', 'dcallvs' }
 	-- The parts of records joined makes, all from L.parts on, so a recipe has each as 2 bytes from there.
 	-- Each smaller than a record: see PLEN & co, then its gaps, then its code
 	local parts = {}
@@ -271,8 +271,8 @@ local function image(jit)
 	for _, k in ipairs(lists) do
 		local ps = jit[k]
 		local recs, n = {}, ps.n or #ps
-		-- concatns stand in for ConcatN's own record, caninl steps over the op by their length
-		local len = k == 'concatns' and jit.oplen[bcops.ConcatN] or 0
+		-- concatns & appendks stand in for ConcatN's & Append's own records, caninl steps over the op by their length
+		local len = k == 'concatns' and jit.oplen[bcops.ConcatN] or k == 'appendks' and jit.oplen[bcops.Append] or 0
 		for i = 1, n do
 			recs[i] = ps[i] and record(ps[i], len) or 0
 		end
@@ -517,6 +517,29 @@ local function concatrec(f, bc, at, n)
 	f:i32(2)
 	f:shl()
 	f:i32load(L.concatns)
+end
+-- The record of Append at bc[at]: its piece for its n (vm.jitpieces' appendks), the op's own past FILLMAX.
+-- n is a scratch local
+local function appendrec(f, bc, at, n)
+	f:load(bc)
+	f:load(at)
+	f:i32(1)
+	f:add()
+	f:call(rd)
+	f:tee(n)
+	f:i32(1)
+	f:sub()
+	f:i32(alloc.FILLMAX)
+	f:ltu()
+	f:iff(i32, function()
+		f:load(n)
+		f:i32(2)
+		f:shl()
+		f:i32load(L.appendks)
+	end, function()
+		f:i32(bcops.Append * 4)
+		f:i32load()
+	end)
 end
 local sleb64 = func(i64, void, function(f, x)
 	local b = f:locals(i32)
@@ -1930,9 +1953,16 @@ local body = func(R.functy, i32, function(f, fn)
 			concatrec(f, bc, rat, rop)
 		end, function()
 			f:load(rop)
-			f:i32(2)
-			f:shl()
-			f:i32load()
+			f:i32(bcops.Append)
+			f:eq()
+			f:iff(i32, function()
+				appendrec(f, bc, rat, rop)
+			end, function()
+				f:load(rop)
+				f:i32(2)
+				f:shl()
+				f:i32load()
+			end)
 		end)
 	end
 	local function field(x, off)
