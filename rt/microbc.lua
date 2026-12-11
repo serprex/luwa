@@ -2437,16 +2437,21 @@ builtin('table_unpack', {
 		}, A.bail)
 	end,
 })
--- table.insert(t, v) on a table without a metatable: t[#t + 1] = v
+-- table.insert(t, v) on a table whose metatable, if any, has no __len & no __newindex: t[#t + 1] = v
 builtin('table_insert', {
 	inline = { 2 },
 	body = function(b, A)
 		b:Typeck({A.arg(0)}, {
 			{types.tbl, function(b, t)
-				b:If(Truthy(Meta(t)), A.bail, function(b)
+				local function append(b)
 					b:TblSet(t, b:IntObjFromInt(Add(b:LoadTblLen(t), Int(1))), A.arg(1))
 					A.ret(b, {})
-				end)
+				end
+				b:If(Truthy(Meta(t)), function(b)
+					b:If(Truthy(b:MetaGet(t, Str('__len'))), A.bail, function(b)
+						b:If(Truthy(b:MetaGet(t, Str('__newindex'))), A.bail, append)
+					end)
+				end, append)
 			end},
 		}, A.bail)
 	end,
