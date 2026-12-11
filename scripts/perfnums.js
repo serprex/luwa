@@ -3,19 +3,39 @@
 //   scripts/perfnums.js                  every table
 //   scripts/perfnums.js real prof        only these: small (bench/ & bench/micro), real, games, prof
 //   scripts/perfnums.js -j 4             run 4 benches at once in the timed tables (default 1)
+//   scripts/perfnums.js -o out.md real   write into out.md: the tables run replace their own sections,
+//                                        the lines before the first section & the other sections stay
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 import { root, benches } from "./benches.js";
 
 const argv = process.argv.slice(2);
-let jobs = "1";
+let jobs = "1", out = null;
 const want = [];
 for (let i = 0; i < argv.length; i++) {
 	if (argv[i] === "-j") jobs = argv[++i];
+	else if (argv[i] === "-o") out = argv[++i];
 	else want.push(argv[i]);
 }
 const on = s => !want.length || want.includes(s);
+// with -o, what's printed goes here, to merge into the file at exit
+const printed = [];
+if (out) console.log = (...a) => printed.push(a.join(" "));
+// text split at lines starting "## ": the part before the first, & each section by its heading line
+function sections(text) {
+	const parts = text.split(/^(?=## )/m);
+	const head = parts[0].startsWith("## ") ? "" : parts.shift();
+	return { head, list: parts.map(p => [p.slice(0, p.indexOf("\n")), p]) };
+}
+process.on("exit", code => {
+	if (!out || code) return;
+	const old = fs.existsSync(out) ? sections(fs.readFileSync(out, "utf8")) : { head: "", list: [] };
+	const now = sections(printed.join("\n") + "\n").list;
+	const list = old.list.map(([h, p]) => [h, (now.find(n => n[0] === h) ?? [h, p])[1]]);
+	for (const n of now) if (!list.some(o => o[0] === n[0])) list.push(n);
+	fs.writeFileSync(out, old.head + list.map(([, p]) => p).join(""));
+});
 const date = new Date().toISOString().slice(0, 10);
 
 // a script's stdout, its stderr shown as it runs
