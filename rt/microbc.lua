@@ -2518,16 +2518,21 @@ end
 -- The microcode of builtin bi inlined at a call of argc args keeping retc results, or with varg at a CallVarg.
 -- With exact it has to give exactly retc results, else it bails (for a tail call, which returns them all).
 -- With rep ('i64' or 'f64') it keeps 1 result, unboxed with SetOutN, & bails when that's another type.
--- Gives the block & its error, if any
-local function inline(bi, argc, retc, varg, exact, rep)
-	return mkblock(function(b)
+-- With pad it sets only the first pad results, the inlining piece sets the rest nil.
+-- Gives the block, its error if any, & the most results it gave at any A.ret
+local function inline(bi, argc, retc, varg, exact, rep, pad)
+	local most = 0
+	local blk, err = mkblock(function(b)
 		local A = {
 			argc = not varg and argc or nil,
 			retc = retc,
 			exact = exact,
 			arg = function(i) return i < argc and In(i + 1) or Nil() end,
 			ret = function(b, res)
-				for r = 1, retc do
+				for r in pairs(res) do
+					most = math.max(most, r)
+				end
+				for r = 1, math.min(retc, pad or retc) do
 					b:SetOut(r, res[r] or Nil())
 				end
 			end,
@@ -2563,6 +2568,7 @@ local function inline(bi, argc, retc, varg, exact, rep)
 		end
 		bi.body(b, A)
 	end)
+	return blk, err, most
 end
 
 return {
