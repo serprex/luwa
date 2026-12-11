@@ -1479,7 +1479,52 @@ defEmit('BinMeta', function(f, mop)
 end)
 callmop('IdxWalk', frame.idxget)
 callmop('NewIdxWalk', frame.idxset)
-callmop('IdxWalkI', frame.idxgeti)
+-- A table's array slot read inline, idxgeti for the rest: a key past the array part, a nil or a float in farr
+defEmit('IdxWalkI', {'obj', 'i64', 'tbl', 'obj'}, function(f, mop, ctx, a, k, t, v)
+	f:store(k)
+	f:store(a)
+	f:block(V, function(done)
+		f:block(function(slow)
+			if mop[1].out ~= 'tbl' then
+				f:load(a)
+				f:reftest(M.ref(tbl))
+				f:eqz()
+				f:brif(slow)
+			end
+			f:load(a)
+			f:refcast(R.tbl)
+			f:tee(t)
+			f:structget(tbl, 'asize')
+			f:i64extendu()
+			f:load(k)
+			f:i64(1)
+			f:sub()
+			f:leu()
+			f:brif(slow)
+			f:load(t)
+			f:structget(tbl, 'arr')
+			f:load(k)
+			f:i32wrap()
+			f:i32(1)
+			f:sub()
+			f:arrayget(vals)
+			f:tee(v)
+			f:refisnull()
+			f:load(v)
+			f:loadg(alloc.fmark)
+			f:refeq()
+			f:bor()
+			f:brif(slow)
+			f:i32(0)
+			f:storeg(frame.idxcall)
+			f:load(v)
+			f:br(done)
+		end)
+		f:load(a)
+		f:load(k)
+		f:call(frame.idxgeti)
+	end)
+end)
 callmop('NewIdxWalkI', frame.idxseti)
 callmop('NewIdxWalkIF', frame.idxsetf)
 callmop('IdxGetF', frame.idxgetf)
@@ -1489,6 +1534,7 @@ callmop('NewIdxWalkS', frame.idxsets)
 callmop('StrConcat', _string.strconcat)
 callmop('StrOf', _string.strof)
 defEmit('StrJoin', function(f, mop) f:call(_string.strjoin[#mop]) end)
+defEmit('TblFill', function(f, mop) f:call(frame.tblfill[#mop - 1]) end)
 callmop('StrSub', _string.substr)
 callmop('StrFind', require('stdstr').findw)
 callmop('StrMatch', require('stdstr').matchw)
@@ -2677,6 +2723,13 @@ local function jitpieces(jm)
 		assert(not err, err)
 		cblks[n], cgens[n] = blk, genOp(ctx, ops.ConcatN, blk)
 	end
+	-- Append of n values for JIT'd code, see appendks below
+	local agens = {}
+	for n = 1, alloc.FILLMAX do
+		local blk, err = microbc.appendk(n)
+		assert(not err, err)
+		agens[n] = genOp(ctx, ops.Append, blk)
+	end
 	-- builtins inlined at calls, see microbc's builtins: igens[bi][argc][retc],
 	-- vgens[retc] for select at a CallVarg & vtgen at a ReturnCallVarg
 	-- ngens[bi][argc] gives bi's 1 result unboxed, for a bi with res i64 or f64
@@ -2849,6 +2902,16 @@ local function jitpieces(jm)
 		p.slots = true
 		assert(p.need == n and 1 + argsize(cblks[n]) == oplen[ops.ConcatN])
 		concatns[n + 1] = p
+	end
+	-- appendks[n + 1] is Append's piece for n values, like concatns
+	local appendks = { false }
+	for n = 1, alloc.FILLMAX do
+		local p = piece(function() agens[n]({}) end)
+		p.need, p.top = -js.low, js.top
+		p.fall = not js.dead and js.sp or nil
+		p.slots = true
+		assert(p.need == n + 1 and p.fall == -n)
+		appendks[n + 1] = p
 	end
 	local prologue = piece(function()
 		f:i32(0x10000)
@@ -4863,6 +4926,7 @@ local function jitpieces(jm)
 		ops = pieces,
 		oplen = oplen,
 		concatns = concatns,
+		appendks = appendks,
 		prologue = prologue.code,
 		backedge = backedge.code:sub(1, begap.pos),
 		backedge2 = backedge.code:sub(begap.pos + 1),
