@@ -2781,6 +2781,59 @@ local appendn = func(i32, void, function(f, n)
 	f:call(setstacklen)
 end)
 
+-- tblfill[n] for n from 1 to FILLMAX: sets t[1..n] to its n values, for JIT'd code's Append (microbc's appendk).
+-- A table with nothing in arr & no int keys in hash, with room for them, gets them straight in arr when none is nil
+local tblfill = {}
+for n = 1, alloc.FILLMAX do
+	local sig = { R.tbl }
+	for i = 1, n do
+		sig[i + 1] = V
+	end
+	sig[n + 2] = void
+	sig[n + 3] = function(f, t, ...)
+		local vs = { ... }
+		local arr = f:locals(R.vals)
+		f:block(function(slow)
+			f:load(t)
+			f:structget(tbl, 'asize')
+			f:load(t)
+			f:structget(tbl, 'hmax')
+			f:bor()
+			f:brif(slow)
+			f:load(t)
+			f:structget(tbl, 'arr')
+			f:tee(arr)
+			f:arraylen()
+			f:i32(n)
+			f:ltu()
+			f:brif(slow)
+			for i = 1, n do
+				f:load(vs[i])
+				f:refisnull()
+				f:brif(slow)
+			end
+			for i = 1, n do
+				f:load(arr)
+				f:i32(i - 1)
+				f:load(vs[i])
+				f:arrayset(vals)
+			end
+			f:load(t)
+			f:i32(n)
+			f:structset(tbl, 'asize')
+			f:ret()
+		end)
+		for i = 1, n do
+			f:load(t)
+			f:i32(i)
+			f:refi31()
+			f:load(vs[i])
+			f:call(tblset)
+		end
+	end
+	tblfill[n] = func(table.unpack(sig))
+end
+
 -- Like appendn, then append this frame's varargs too
 local appendvarg = func(i32, void, function(f, n)
 	f:load(n)
@@ -4689,6 +4742,7 @@ return {
 	pushvarg = pushvarg,
 	loadvarg = loadvarg,
 	appendn = appendn,
+	tblfill = tblfill,
 	appendvarg = appendvarg,
 	concatn = concatn,
 	makeclosure = makeclosure,

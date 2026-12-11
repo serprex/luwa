@@ -559,6 +559,17 @@ mkMop('AppendN', {
 	alloc = true,
 	arg = {'i32'},
 })
+-- TblFill(t, v1..vn): t[1..n] set to the values, see frame.tblfill
+mkMop('TblFill', function(args)
+	local arg = { 'tbl' }
+	for i = 2, #args do
+		arg[i] = 'obj'
+	end
+	return {
+		alloc = true,
+		arg = arg,
+	}
+end)
 -- Stack's top n values joined into 1 when they're all strings or numbers, 1 then. Else 0 & the stack as it was,
 -- see frame.concatn
 mkMop('ConcatN', {
@@ -1757,6 +1768,16 @@ local function concatn(n)
 		end)
 	end)
 end
+-- Append of n values, for JIT'd code: vm.jitpieces makes a piece of each n, so the values & the table can stay in slots
+local function appendk(n)
+	return mkblock(function(b)
+		local vs = {}
+		for i = n, 1, -1 do
+			vs[i] = b:Pop()
+		end
+		b:TblFill(As(b:Peek(), 'tbl'), table.unpack(vs))
+	end)
+end
 -- x .. '' without pushing the ''
 op(bc.ToStr, function(b)
 	local x = b:Pop()
@@ -2581,4 +2602,5 @@ return {
 	builtins = builtins,
 	inline = inline,
 	concatn = concatn,
+	appendk = appendk,
 }
