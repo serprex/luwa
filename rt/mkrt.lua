@@ -38,7 +38,7 @@ local inline = {}
 for _, f in ipairs{ _stack.tmppush, _stack.tmppop, _stack.reserve, _stack.sget, _stack.sset, _stack.nthtmp,
 		_stack.stacklen, _stack.ftop, _stack.fget, _stack.fset, _stack.extendtmp, _stack.setstacklen, _stack.scopy,
 		_stack.fpush, require('frame').callone, require('frame').retone,
-		require('frame').dsetup, require('frame').ddone, require('frame').dpop, require('frame').unlazy, require('frame').dtail,
+		require('frame').dsetup, require('frame').dsetupk, require('frame').ddone, require('frame').dpop, require('frame').unlazy, require('frame').dtail, require('frame').dtailk,
 		require('frame').inlfn, require('frame').strslot, require('frame').strscan, require('frame').intslot, require('frame').idxget, require('frame').idxset,
 		require('frame').idxgeti, require('frame').idxseti, require('frame').idxsetf, require('frame').idxgetf, require('frame').idxgets, require('frame').idxsets,
 		require('frame').forstep,
