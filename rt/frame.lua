@@ -3015,11 +3015,13 @@ end)
 -- (or is vararg) & there's room, it writes the callee's frame lazily: its record & fn past the ends of the frames
 -- & the Lua stack, their lengths as they were. Gives the slot for fn, the callee's base is the one after it.
 -- Else -1, for a normal call.
+-- dsetupp is dsetup for an AppendCall's call (vm.jitpieces' dcallpush): the callee's frame has type push & retc is
+-- how many fixed values are under fn, so when it returns through eval its results are appended to the table.
 -- dsetupc is dsetup for the innermost call of a chain of 2, f(a1..ak, g(..)) (vm.jitpieces' dchain), ck being
 -- k | 256 when f's call is a tail call. f & its k args are the last k+1 of the under values, & retc is f's.
 -- g's frame keeps every result & has type call, f's frame record goes between this one & g's like callchain's,
 -- so when g returns normally its results become f's args. For a tail call f gets no frame & g's has type tail
-local function mkdsetup(chain)
+local function mkdsetup(chain, push)
 	local params = { V, i32, i32, i32, i32, i32, i32 }
 	if chain then
 		params[#params+1] = i32
@@ -3204,7 +3206,7 @@ local function mkdsetup(chain)
 					f:band()
 					f:select()
 				else
-					f:i32(calltypes.norm)
+					f:i32(push and calltypes.push or calltypes.norm)
 				end
 			end)
 			fwr(f, farr, cat, 'pc', function() f:i32(0) end)
@@ -3244,6 +3246,7 @@ local function mkdsetup(chain)
 end
 local dsetup = mkdsetup(false)
 local dsetupc = mkdsetup(true)
+local dsetupp = mkdsetup(false, true)
 -- ddone: after the callee returned (4), fn's slot dfs is past the stack's end again, clear it.
 -- A callee that counted its frame in the lengths counted the caller's too, & left the stack ending at dfs:
 -- drop the room under it down to cbase. While the caller is lazy the stack ends under cbase
@@ -4550,6 +4553,7 @@ return {
 	overflowing = overflowing,
 	unlazy = unlazy,
 	dsetup = dsetup,
+	dsetupp = dsetupp,
 	dtail = dtail,
 	ddone = ddone,
 	dpop = dpop,
