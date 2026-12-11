@@ -2566,6 +2566,8 @@ local function jitpieces(jm)
 	local dfn = f:locals(V)
 	local dout = table.pack(f:locals(V, alloc.JITNARG))
 	local dpc, dfs = f:locals(i32, 2)
+	-- for a known callee (dcallcore's o.known), where its locals start past its base
+	local dlb = f:locals(i32)
 	-- a builtin inlined at a call reads its args from dout & sets its results in outs, see dcall
 	local outs = table.pack(f:locals(V, alloc.JITNRES))
 	-- a call chain's outer function & its args, cout[0] being the function, & their arg count once known (see dchain),
@@ -2678,15 +2680,17 @@ local function jitpieces(jm)
 	-- builtins inlined at calls, see microbc's builtins: igens[bi][argc][retc],
 	-- vgens[retc] for select at a CallVarg & vtgen at a ReturnCallVarg
 	-- ngens[bi][argc] gives bi's 1 result unboxed, for a bi with res i64 or f64
-	local igens, ngens, vgens, vsel, vtgen = {}, {}, {}, nil, nil
+	-- imost[bi][argc] is the most results igens[bi][argc] give, a call keeping more sets the rest nil (see dcall)
+	local igens, ngens, imost, vgens, vsel, vtgen = {}, {}, {}, {}, nil, nil
 	for bix, bi in ipairs(microbc.builtins) do
-		local function gen(argc, retc, varg, exact, rep)
-			local blk, err = microbc.inline(bi, argc, retc, varg, exact, rep)
+		local function gen(argc, retc, varg, exact, rep, pad)
+			local blk, err = microbc.inline(bi, argc, retc, varg, exact, rep, pad)
 			assert(not err, bi.name .. ': ' .. tostring(err))
 			return genOp(ctx, nil, blk)
 		end
 		igens[bix] = {}
 		ngens[bix] = {}
+		imost[bix] = {}
 		if bi.res and bi.res ~= '*' then
 			for _, argc in ipairs(bi.inline or {}) do
 				ngens[bix][argc] = gen(argc, 1, nil, nil, bi.res)
@@ -2698,9 +2702,11 @@ local function jitpieces(jm)
 		end
 		for _, argc in ipairs(bi.inline or {}) do
 			igens[bix][argc] = {}
+			local _, _, most = microbc.inline(bi, argc, alloc.JITNRES)
+			imost[bix][argc] = most
 			for retc = 0, alloc.JITNRES do
 				if not bi.rets or rets[retc] then
-					igens[bix][argc][retc] = gen(argc, retc)
+					igens[bix][argc][retc] = gen(argc, retc, nil, nil, nil, most)
 				end
 			end
 		end
@@ -3050,6 +3056,49 @@ local function jitpieces(jm)
 		p.slots = true
 		return p
 	end
+	-- Where a piece is split into parts that jit.lua's joined puts together again, with other parts between them.
+	-- It notes the Lua stack's use so far, & starts the next part's
+	local function cut()
+		local g = f:gap{ kind = 'cut' }
+		g.sp, g.low, g.top, g.dead = js.sp, js.low, js.top, js.dead
+		js.low, js.top = js.sp, js.sp
+	end
+	-- While splitting, the code fn emits is a part of its own, see chainparts
+	local splitting = false
+	local function vary(fn)
+		if splitting then
+			cut()
+		end
+		fn()
+		if splitting then
+			cut()
+		end
+	end
+	-- p, a piece made with cuts, split at them: each part a piece with its own counts & gaps
+	local function parts(p)
+		local out, from, gaps, sp0 = {}, 0, {}, 0
+		local function part(to, sp, low, top, dead)
+			for _, g in ipairs(gaps) do
+				assert(g.kind ~= 'flush', 'flush gap in a part')
+				g.pos = g.pos - from
+				if g.sp then
+					g.sp = g.sp - sp0
+				end
+			end
+			out[#out+1] = { code = p.code:sub(from + 1, to), gaps = gaps, pcu = p.pcu, slots = true,
+				need = sp0 - low, top = top - sp0, fall = not dead and sp - sp0 or nil }
+			from, gaps, sp0 = to, {}, sp
+		end
+		for _, g in ipairs(p.gaps) do
+			if g.kind == 'cut' then
+				part(g.pos, g.sp, g.low, g.top, g.dead)
+			else
+				gaps[#gaps+1] = g
+			end
+		end
+		part(#p.code, js.sp, js.low, js.top, js.dead)
+		return out
+	end
 	-- The pc of the op after this call op: pc + n, or when n is nil, + the op's length from its count of calls
 	local function pcnext(n)
 		f:load(ctx.pc.r)
@@ -3088,7 +3137,8 @@ local function jitpieces(jm)
 	-- 2 writes them in that room (undset)
 	-- The call, after the function & args were popped into dfn & dout. It leaves the results in frame.dres.
 	-- o.argc is how many args, or nil when dn has it, o.arg(i) loads param i (null past the args), o.retc how many
-	-- results ('arg' when it's the op's retc arg & the results aren't kept here, 'push' for dcallpush), o.nextpc the bytes from pc to
+	-- results ('arg' when it's the op's retc arg & the results aren't kept here, 'push' for dcallpush, 'n' when it's the op's
+	-- retc arg & the code for each result is left to cuts, see dcall2), o.nextpc the bytes from pc to
 	-- the next op, or nil for pcnext's. o.slow is the normal call, after unlazy & the under slots went on the
 	-- Lua stack: it pushes the function & args & leaves the pc. o.keep when this frame stays under the call (not a tail call).
 	-- o.chain is 'call' or 'tail' for the inner call of a chain, see dchain, with f & its o.k args in cout
@@ -3096,7 +3146,7 @@ local function jitpieces(jm)
 		local retc = o.retc
 		local function argc()
 			if o.argc then
-				f:i32(o.argc)
+				vary(function() f:i32(o.argc) end)
 			else
 				f:load(dn)
 			end
@@ -3106,32 +3156,114 @@ local function jitpieces(jm)
 			f:gap{ kind = 'under', 0 }
 			f:push(i32)
 			if o.chain then
-				f:i32(o.k + 1)
-				f:add()
+				vary(function()
+					f:i32(o.k + 1)
+					f:add()
+				end)
 			end
+		end
+		-- the known callee's numbers the JIT fills in: 0 its jitcell id, 1 paramc, 2 paramc + localc
+		local function known(n)
+			f:gap{ kind = 'kcall', n }
+			f:push(i32)
 		end
 		f:block(function(ok)
 			f:block(function(slow)
-				f:load(dfn)
-				argc()
-				if retc == 'arg' then
-					f:gap{ kind = 'arg', 0 }
-					f:push(i32)
-				elseif retc == 'push' then
-					f:gap{ kind = 'arg', 0 }
-					f:push(i32)
-				else
-					f:i32(retc)
+				-- dsetup's call, leaving dfs
+				local function gensetup()
+					f:load(dfn)
+					argc()
+					if retc == 'arg' or retc == 'push' or retc == 'n' then
+						f:gap{ kind = 'arg', 0 }
+						f:push(i32)
+					else
+						f:i32(retc)
+					end
+					f:load(myat)
+					f:load(ctx.base.r)
+					under()
+					pcnext(o.nextpc)
+					if o.chain then
+						vary(function() f:i32(o.k | (o.chain == 'tail' and 256 or 0)) end)
+						f:call(frame.dsetupc)
+					else
+						f:call(retc == 'push' and frame.dsetupp or frame.dsetup)
+					end
 				end
-				f:load(myat)
-				f:load(ctx.base.r)
-				under()
-				pcnext(o.nextpc)
-				if o.chain then
-					f:i32(o.k | (o.chain == 'tail' and 256 or 0))
-					f:call(frame.dsetupc)
+				-- where the callee's locals start past its base: past its params, or past the args when
+				-- there are more & it takes varargs
+				local function locstart()
+					argc()
+					f:load(cfn)
+					f:structget(functy, 'paramc')
+					f:load(cfn)
+					f:structget(functy, 'isdotdotdot', false)
+					argc()
+					f:load(cfn)
+					f:structget(functy, 'paramc')
+					f:gtu()
+					f:band()
+					f:select()
+				end
+				if o.known then
+					-- cfn, ccode & dlb set for the call below
+					f:block(i32, function(have)
+						f:block(function(generic)
+							-- fn is the function eval saw here: a closure of it, with JIT'd code
+							f:load(dfn)
+							f:reftest(M.ref(functy))
+							f:eqz()
+							f:brif(generic)
+							f:load(dfn)
+							f:refcast(R.functy)
+							f:tee(cfn)
+							f:structget(functy, 'jit')
+							f:bronnull(generic)
+							f:tee(ccell)
+							f:structget(alloc.jitcell, 'id')
+							known(0)
+							f:ne()
+							f:brif(generic)
+							f:load(ccell)
+							f:structget(alloc.jitcell, 'code')
+							f:bronnull(generic)
+							f:store(ccode)
+							known(1)
+							f:store(dlb)
+							f:load(dfn)
+							if retc == 'n' then
+								f:gap{ kind = 'arg', 0 }
+								f:push(i32)
+							else
+								f:i32(retc)
+							end
+							f:load(myat)
+							f:load(ctx.base.r)
+							under()
+							pcnext(o.nextpc)
+							known(1)
+							known(2)
+							f:call(frame.dsetupk)
+							f:br(have)
+						end)
+						-- another function: dsetup
+						gensetup()
+						f:tee(dfs)
+						f:i32(0)
+						f:lts()
+						f:brif(slow)
+						f:load(dfn)
+						f:refcast(R.functy)
+						f:tee(cfn)
+						f:structget(functy, 'jit')
+						f:structget(alloc.jitcell, 'code')
+						f:store(ccode)
+						locstart()
+						f:store(dlb)
+						f:load(dfs)
+					end)
 				else
-					f:call(retc == 'push' and frame.dsetupp or frame.dsetup)
+					gensetup()
 				end
 				f:tee(dfs)
 				f:i32(0)
@@ -3144,36 +3276,33 @@ local function jitpieces(jm)
 				if o.chain then
 					-- f & its args go in their room now, as when g returns normally its results go after them
 					-- & f's frame is set up from there
-					for i = 0, o.k do
-						f:load(entrystack)
-						f:structget(stack, 'arr')
-						f:load(dfs)
-						f:i32(o.k + 1 - i)
-						f:sub()
-						f:load(cout[i])
-						f:arrayset(vals)
-					end
+					vary(function()
+						for i = 0, o.k do
+							f:load(entrystack)
+							f:structget(stack, 'arr')
+							f:load(dfs)
+							f:i32(o.k + 1 - i)
+							f:sub()
+							f:load(cout[i])
+							f:arrayset(vals)
+						end
+					end)
 				end
-				f:load(dfn)
-				f:refcast(R.functy)
-				f:store(cfn)
+				if not o.known then
+					f:load(dfn)
+					f:refcast(R.functy)
+					f:store(cfn)
+				end
 				f:load(dfs)
 				f:i32(1)
 				f:add()
 				f:tee(dpc)
-				-- its locals start past its params, or past the args when there are more & it takes varargs
 				f:load(dpc)
-				argc()
-				f:load(cfn)
-				f:structget(functy, 'paramc')
-				f:load(cfn)
-				f:structget(functy, 'isdotdotdot', false)
-				argc()
-				f:load(cfn)
-				f:structget(functy, 'paramc')
-				f:gtu()
-				f:band()
-				f:select()
+				if o.known then
+					f:load(dlb)
+				else
+					locstart()
+				end
 				f:add()
 				f:i32(0)
 				f:load(cfn)
@@ -3187,7 +3316,7 @@ local function jitpieces(jm)
 				f:i32(alloc.JITDSH)
 				f:shl()
 				if o.argc then
-					f:i32((df.sizeof << alloc.JITDSH) * (o.chain == 'call' and 2 or 1) + o.argc)
+					vary(function() f:i32((df.sizeof << alloc.JITDSH) * (o.chain == 'call' and 2 or 1) + o.argc) end)
 					f:add()
 				else
 					f:i32(df.sizeof << alloc.JITDSH)
@@ -3195,12 +3324,18 @@ local function jitpieces(jm)
 					f:load(dn)
 					f:add()
 				end
-				for i = 1, alloc.JITNARG do
-					o.arg(i)
+				vary(function()
+					for i = 1, alloc.JITNARG do
+						o.arg(i)
+					end
+				end)
+				if o.known then
+					f:load(ccode)
+				else
+					f:load(cfn)
+					f:structget(functy, 'jit')
+					f:structget(alloc.jitcell, 'code')
 				end
-				f:load(cfn)
-				f:structget(functy, 'jit')
-				f:structget(alloc.jitcell, 'code')
 				f:callref(alloc.jitfty)
 				f:tee(xcode)
 				f:i32(4)
@@ -3223,7 +3358,7 @@ local function jitpieces(jm)
 			-- the normal call
 			unlazy(f)
 			f:gap{ kind = 'under', 1 }
-			o.slow()
+			vary(o.slow)
 			switchframe(f, ctx, nil, o.keep)
 		end)
 		js.dead = false
@@ -3251,10 +3386,12 @@ local function jitpieces(jm)
 			f:loadg(gstack)
 			f:structget(stack, 'arr')
 			f:load(dfs)
-			f:i32(o.k + 1)
-			f:sub()
-			f:refnull(M.heap.eq)
-			f:i32(o.k + 1)
+			vary(function()
+				f:i32(o.k + 1)
+				f:sub()
+				f:refnull(M.heap.eq)
+				f:i32(o.k + 1)
+			end)
 			f:arrayfill(vals)
 			if o.chain == 'call' then
 				-- when g counted its frame it counted f's too, & its return left that one in
@@ -3281,7 +3418,10 @@ local function jitpieces(jm)
 				unlazy(f)
 				f:gap{ kind = 'under', 1 }
 				local all = retc == frame.RETALL or retc == 'push'
-				for i = 1, all and alloc.JITNRES or retc do
+				if retc == 'n' then
+					cut()
+				end
+				for i = 1, (all and alloc.JITNRES) or (retc == 'n' and 0) or retc do
 					if all then
 						f:loadg(frame.dresn)
 						f:i32(i)
@@ -3341,8 +3481,9 @@ local function jitpieces(jm)
 	-- A Call op with one call, the function & its argc args in slots, keeping retc results, or a ReturnCall op of
 	-- one. It's 2 pieces, jit.lua puts dcall2's after this one. This one pops the function into dfn & the args into dout, dn being how many.
 	-- With bi it inlines the builtin bi when the function is bi (see microbc's builtins): gen is bi's microcode,
-	-- it reads the args from dout & sets the results in outs, or bails to the call. dinl is 1 when it ran, else 0
-	local function dcall(argc, bi, gen)
+	-- it reads the args from dout & sets the results in outs, or bails to the call. dinl is 1 when it ran, else 0.
+	-- gen sets the first most results, the rest up to retc are set nil after it, each its own part while splitting
+	local function dcall(argc, bi, gen, most, retc)
 		for i = argc, 1, -1 do
 			gpop()
 			f:store(dout[i])
@@ -3363,6 +3504,16 @@ local function jitpieces(jm)
 				ctx.bail, ctx.inargc = slow, argc
 				gen({})
 				ctx.bail, ctx.inargc = nil, nil
+				for r = most + 1, retc do
+					if splitting then
+						cut()
+					end
+					lnil(f)
+					f:store(outs[r])
+				end
+				if splitting then
+					cut()
+				end
 				f:i32(1)
 				f:store(dinl)
 			end)
@@ -3572,11 +3723,63 @@ local function jitpieces(jm)
 			f:i32(0)
 			f:lts()
 			f:brif(notail)
-			f:load(dfn)
-			argc()
-			f:load(myat)
-			f:load(ctx.base.r)
-			f:call(frame.dtail)
+			if o.known then
+				-- cfn & ccode set for the call below
+				f:block(i32, function(have)
+					f:block(function(generic)
+						-- fn is the function eval saw here (see dcallcore), the JIT checked the rest of dtail's checks
+						f:load(dfn)
+						f:reftest(M.ref(functy))
+						f:eqz()
+						f:brif(generic)
+						f:load(dfn)
+						f:refcast(R.functy)
+						f:tee(cfn)
+						f:structget(functy, 'jit')
+						f:bronnull(generic)
+						f:tee(ccell)
+						f:structget(alloc.jitcell, 'id')
+						f:gap{ kind = 'kcall', 0 }
+						f:push(i32)
+						f:ne()
+						f:brif(generic)
+						f:load(ccell)
+						f:structget(alloc.jitcell, 'code')
+						f:bronnull(generic)
+						f:store(ccode)
+						f:load(dfn)
+						f:load(myat)
+						f:load(ctx.base.r)
+						f:gap{ kind = 'kcall', 1 }
+						f:push(i32)
+						f:gap{ kind = 'kcall', 2 }
+						f:push(i32)
+						f:call(frame.dtailk)
+						f:br(have)
+					end)
+					-- another function: dtail
+					f:load(dfn)
+					argc()
+					f:load(myat)
+					f:load(ctx.base.r)
+					f:call(frame.dtail)
+					f:eqz()
+					f:brif(notail)
+					f:load(dfn)
+					f:refcast(R.functy)
+					f:tee(cfn)
+					f:structget(functy, 'jit')
+					f:structget(alloc.jitcell, 'code')
+					f:store(ccode)
+					f:i32(1)
+				end)
+			else
+				f:load(dfn)
+				argc()
+				f:load(myat)
+				f:load(ctx.base.r)
+				f:call(frame.dtail)
+			end
 			f:eqz()
 			f:brif(notail)
 			-- args past JITNARG are past the stack's end after dfs (see dcallstk), dtail left them there:
@@ -3608,9 +3811,11 @@ local function jitpieces(jm)
 				f:sub()
 				f:arrayfill(vals)
 			end)
-			f:load(dfn)
-			f:refcast(R.functy)
-			f:store(cfn)
+			if not o.known then
+				f:load(dfn)
+				f:refcast(R.functy)
+				f:store(cfn)
+			end
 			f:load(ctx.base.r)
 			f:load(ctx.base.r)
 			f:load(cfn)
@@ -3631,9 +3836,13 @@ local function jitpieces(jm)
 			for i = 1, alloc.JITNARG do
 				arg(i)
 			end
-			f:load(cfn)
-			f:structget(functy, 'jit')
-			f:structget(alloc.jitcell, 'code')
+			if o.known then
+				f:load(ccode)
+			else
+				f:load(cfn)
+				f:structget(functy, 'jit')
+				f:structget(alloc.jitcell, 'code')
+			end
 			f:retcallref(alloc.jitfty)
 		end)
 		f:load(dfn)
@@ -3650,16 +3859,18 @@ local function jitpieces(jm)
 	-- its return calls f as eval would. When g returns directly, f goes in dfn & its args in dout: cout's,
 	-- then g's results (frame.dresn of them), dn being how many. More than JITNARG is a normal call (frame.calln)
 	local function dchain(k, m, tail)
-		for i = m, 1, -1 do
+		vary(function()
+			for i = m, 1, -1 do
+				gpop()
+				f:store(dout[i])
+			end
 			gpop()
-			f:store(dout[i])
-		end
-		gpop()
-		f:store(dfn)
-		for i = k, 0, -1 do
-			gpop()
-			f:store(cout[i])
-		end
+			f:store(dfn)
+			for i = k, 0, -1 do
+				gpop()
+				f:store(cout[i])
+			end
+		end)
 		dcallcore{ argc = m, k = k, retc = tail and 0 or 'arg', arg = doutarg(m), chain = tail and 'tail' or 'call',
 			keep = not tail, nextpc = 16, slow = function()
 				for i = 0, k do
@@ -3678,49 +3889,51 @@ local function jitpieces(jm)
 				f:call(tail and frame.tailchain or frame.callchain)
 			end }
 		f:loadg(frame.dresn)
-		addk(f, k)
+		vary(function() addk(f, k) end)
 		f:store(dn)
 		f:i32(0)
 		f:store(dinl)
 		f:load(cout[0])
 		f:store(dfn)
-		if k + alloc.JITNRES > alloc.JITNARG then
-			f:block(function(fits)
-				f:load(dn)
-				f:i32(alloc.JITNARG)
-				f:leu()
-				f:brif(fits)
-				unlazy(f)
-				f:gap{ kind = 'under', 1 }
-				for i = 0, k do
-					f:load(cout[i])
-					f:call(tmppush)
-				end
-				pushdres()
-				f:load(dn)
-				if tail then
-					f:i32(0)
-				else
-					f:gap{ kind = 'arg', 0 }
-					f:push(i32)
-				end
-				f:load(ctx.pc.r)
-				addk(f, 16)
-				f:i32(calltypes.norm)
-				f:i32(tail and 1 or 0)
-				f:call(frame.calln)
-				switchframe(f, ctx, nil, not tail)
-			end)
-			js.dead = false
-		end
-		for i = 1, k do
-			f:load(cout[i])
-			f:store(dout[i])
-		end
-		for i = 1, math.min(alloc.JITNRES, alloc.JITNARG - k) do
-			f:loadg(frame.dres[i])
-			f:store(dout[k + i])
-		end
+		vary(function()
+			if k + alloc.JITNRES > alloc.JITNARG then
+				f:block(function(fits)
+					f:load(dn)
+					f:i32(alloc.JITNARG)
+					f:leu()
+					f:brif(fits)
+					unlazy(f)
+					f:gap{ kind = 'under', 1 }
+					for i = 0, k do
+						f:load(cout[i])
+						f:call(tmppush)
+					end
+					pushdres()
+					f:load(dn)
+					if tail then
+						f:i32(0)
+					else
+						f:gap{ kind = 'arg', 0 }
+						f:push(i32)
+					end
+					f:load(ctx.pc.r)
+					addk(f, 16)
+					f:i32(calltypes.norm)
+					f:i32(tail and 1 or 0)
+					f:call(frame.calln)
+					switchframe(f, ctx, nil, not tail)
+				end)
+				js.dead = false
+			end
+			for i = 1, k do
+				f:load(cout[i])
+				f:store(dout[i])
+			end
+			for i = 1, math.min(alloc.JITNRES, alloc.JITNARG - k) do
+				f:loadg(frame.dres[i])
+				f:store(dout[k + i])
+			end
+		end)
 	end
 	-- the call's args from dout, & pushing the function & its args on the Lua stack, see dcall2
 	local function darg(i)
@@ -3752,12 +3965,21 @@ local function jitpieces(jm)
 			f:structset(stack, 'len')
 		end)
 	end
-	-- dcall2's normal call, keeping retc results in outs: callone's fast path, else frame.calln
-	local function normalcall(retc)
-		dcallcore{ retc = retc, arg = darg, keep = true, slow = function()
+	-- dcall2's normal call, keeping retc results in outs: callone's fast path, else frame.calln.
+	-- known when the JIT knows the callee, see dcallcore
+	local function normalcall(retc, known)
+		local function rc()
+			if retc == 'n' then
+				f:gap{ kind = 'arg', 0 }
+				f:push(i32)
+			else
+				f:i32(retc)
+			end
+		end
+		dcallcore{ retc = retc, arg = darg, keep = true, known = known, slow = function()
 			dpushargs()
 			f:load(dn)
-			f:i32(retc)
+			rc()
 			pcnext()
 			f:i32(calltypes.norm)
 			f:call(frame.callone)
@@ -3766,7 +3988,7 @@ local function jitpieces(jm)
 			f:eq()
 			f:iff(function()
 				f:load(dn)
-				f:i32(retc)
+				rc()
 				pcnext()
 				f:i32(calltypes.norm)
 				f:i32(0)
@@ -3775,7 +3997,9 @@ local function jitpieces(jm)
 			end)
 			f:load(xcode)
 		end }
-		if retc ~= frame.RETALL then
+		if retc == 'n' then
+			cut()
+		elseif retc ~= frame.RETALL then
 			for i = 1, retc do
 				f:loadg(frame.dres[i])
 				f:store(outs[i])
@@ -3784,8 +4008,9 @@ local function jitpieces(jm)
 	end
 	-- The second piece of a call, after dcall's or dchain's: the function in dfn & dn args in dout, keeping retc
 	-- results, or with tail a tail call (see tailcore). dout past dn can hold stale values, the callee only reads the
-	-- params below its argc. When dinl is 1 a builtin was inlined, its results are in outs already
-	local function dcall2(retc, tail)
+	-- params below its argc. When dinl is 1 a builtin was inlined, its results are in outs already.
+	-- known when the JIT knows the callee (dcalls2k), see dcallcore
+	local function dcall2(retc, tail, known)
 		local function slowcall(rc)
 			return function()
 				dpushargs()
@@ -3800,7 +4025,7 @@ local function jitpieces(jm)
 		if tail then
 			f:block(function(slow)
 				tailcore(function() f:load(dn) end, darg,
-					{ arg = darg, slow = slowcall(frame.RETALL) }, slow)
+					{ arg = darg, known = known, slow = slowcall(frame.RETALL) }, slow)
 			end)
 			js.dead = false
 			unlazy(f)
@@ -3811,9 +4036,9 @@ local function jitpieces(jm)
 		f:block(function(done)
 			f:load(dinl)
 			f:brif(done)
-			normalcall(retc)
+			normalcall(retc, known)
 		end)
-		for i = 1, retc do
+		for i = 1, retc == 'n' and 0 or retc do
 			f:load(outs[i])
 			gpush()
 		end
@@ -3908,17 +4133,80 @@ local function jitpieces(jm)
 	-- & dchains[(k * (JITNARG + 1) + m) * 2 + tail + 1] are a call's first piece, & dcalls2[retc + 1] its second,
 	-- dcalls2[JITNRES + 2] for a tail call. nopiece is jit.lua's for a call's second piece when the first isn't
 	-- one of these. drets[c + 1]
-	local dcalls, dcalls2, drets, dchains = {}, {}, {}, {}
+	local dcalls, dcalls2, drets, dchains = {}, {}, {}, { recipes = {} }
+	-- dchains are joined by jit.lua (see joined): each split where it varies with k & m, the parts in between are the
+	-- same for all with the same tail. A part that's the same in two gets one record
+	splitting = true
+	local shared, same = {}, {}
+	local function key(p)
+		local t = { p.code, p.need, p.top, tostring(p.fall) }
+		for _, g in ipairs(p.gaps) do
+			for _, x in ipairs{ 'kind', 1, 2, 'sp', 'inner', 'rep', 'pos' } do
+				t[#t+1] = tostring(g[x])
+			end
+		end
+		return table.concat(t, '\0')
+	end
 	for k = 0, alloc.JITNCHAIN do
 		for m = 0, alloc.JITNARG do
-			dchains[#dchains+1] = slotpiece(function() dchain(k, m, false) end)
-			dchains[#dchains+1] = slotpiece(function() dchain(k, m, true) end)
+			for tail = 0, 1 do
+				local ps = parts(slotpiece(function() dchain(k, m, tail == 1) end))
+				shared[tail] = shared[tail] or ps
+				for i, p in ipairs(ps) do
+					local s = key(p)
+					if i % 2 == 1 then
+						assert(s == key(shared[tail][i]), 'dchain varies outside vary')
+					end
+					same[s] = same[s] or p
+					ps[i] = same[s]
+				end
+				dchains.recipes[#dchains.recipes + 1] = ps
+			end
 		end
 	end
-	for retc = 0, alloc.JITNRES do
-		dcalls2[retc + 1] = slotpiece(function() dcall2(retc) end)
+	splitting = false
+	dchains.n = #dchains.recipes
+	-- dcalls2[retc + 1] is joined by jit.lua from these parts (see joined): dcall2's code split where the code for
+	-- each result goes, then for each result: its push onto the Lua stack when debug.setlocal ran, its copy from dres
+	-- & its push
+	local rparts = { {}, {}, {} }
+	for i = 1, alloc.JITNRES do
+		rparts[1][i] = slotpiece(function()
+			f:loadg(frame.dres[i])
+			f:call(tmppush)
+		end)
+		rparts[2][i] = slotpiece(function()
+			f:loadg(frame.dres[i])
+			f:store(outs[i])
+		end)
+		rparts[3][i] = slotpiece(function()
+			f:load(outs[i])
+			gpush()
+		end)
 	end
-	dcalls2[#dcalls2+1] = slotpiece(function() dcall2(0, true) end)
+	-- each list's recipes: recipes[i] the parts jit.lua joins for its record i
+	local function joins(list, known)
+		local a, b, c = table.unpack(parts(slotpiece(function() dcall2('n', false, known) end)))
+		list.recipes = {}
+		for retc = 0, alloc.JITNRES do
+			local r = { a }
+			for _, x in ipairs{ 1, b, 2, c, 3 } do
+				if type(x) == 'number' then
+					table.move(rparts[x], 1, retc, #r + 1, r)
+				else
+					r[#r+1] = x
+				end
+			end
+			list.recipes[retc + 1] = r
+		end
+		list.n = alloc.JITNRES + 2
+		return list
+	end
+	joins(dcalls2, false)
+	dcalls2[alloc.JITNRES + 2] = slotpiece(function() dcall2(0, true) end)
+	-- dcalls2k[retc + 1]: dcalls2's for a callee the JIT knows, JITNRES + 2 for a tail call
+	local dcalls2k = joins({}, true)
+	dcalls2k[alloc.JITNRES + 2] = slotpiece(function() dcall2(0, true, true) end)
 	local dcallt = slotpiece(dcalltail)
 	local dcallstkp = piece(dcallstk)
 	dcallstkp.need, dcallstkp.top, dcallstkp.fall, dcallstkp.slots = 0, 0, 0, false
@@ -4116,24 +4404,42 @@ local function jitpieces(jm)
 		drets[c + 1] = slotpiece(function() dret(c) end)
 	end
 	-- vsels[retc + 1], & vsels[JITNRES + 2] at a ReturnCallVarg
-	local icalls, vsels = {}, {}
+	-- icalls keeping at least as many results as the builtin gives are joined by jit.lua (see joined): its code,
+	-- a part setting each result past those nil, & the end of dcall's. Not the one with res, which TYPED needs
+	-- a record for
+	local icalls, vsels = { recipes = {} }, {}
 	for bix, bi in ipairs(microbc.builtins) do
 		for argc = 0, alloc.JITNARG do
+			local most = imost[bix][argc]
 			for retc = 0, alloc.JITNRES do
 				local gen = igens[bix][argc] and igens[bix][argc][retc]
-				local p = gen and slotpiece(function() dcall(argc, bi, gen) end) or false
+				local p = false
+				if gen and retc >= most and not (retc == 1 and bi.res) then
+					splitting = true
+					local ps = parts(slotpiece(function() dcall(argc, bi, gen, most, retc) end))
+					splitting = false
+					for i, part in ipairs(ps) do
+						local s = key(part)
+						same[s] = same[s] or part
+						ps[i] = same[s]
+					end
+					icalls.recipes[#icalls + 1] = ps
+				elseif gen then
+					p = slotpiece(function() dcall(argc, bi, gen, most, retc) end)
+				end
 				icalls[#icalls+1] = p
 				if p and retc == 1 and bi.res then
 					p.res = reps[bi.res]
 					-- the version giving the result unboxed, for dcalls2n
 					local ngen = ngens[bix][argc]
 					if ngen then
-						p.typed = slotpiece(function() dcall(argc, bi, ngen) end)
+						p.typed = slotpiece(function() dcall(argc, bi, ngen, 0, 0) end)
 					end
 				end
 			end
 		end
 	end
+	icalls.n = #icalls
 	for retc = 0, alloc.JITNRES do
 		vsels[retc + 1] = slotpiece(function() vselect(retc) end)
 	end
@@ -4575,6 +4881,7 @@ local function jitpieces(jm)
 		unlazy = unlazyc,
 		lnil = lnil,
 		dcalls = dcalls,
+		dcalls2k = dcalls2k,
 		drets = drets,
 		dchains = dchains,
 		dcalls2 = dcalls2,

@@ -64,7 +64,7 @@ local gsec = M.global(i32, true)
 local JITMAX = 256 * 1024
 
 local KIND = { arg = 0, pc = 1, nop = 2, push = 3, pop = 4, peek = 5, flush = 6, jmp = 7,
-	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14, argty = 15, guard = 16, icslot = 17, icj = 18, icjs = 19 }
+	lget = 8, lset = 9, lload = 10, exit = 11, const = 12, under = 13, khash = 14, argty = 15, guard = 16, icslot = 17, icj = 18, icjs = 19, kcall = 20 }
 -- Memory starts with 256 i32s, op number to where its record is (0 for no such op).
 -- A record is these i32s, in bytes from its start, followed by its gaps, GAP bytes each.
 -- A gap's fields are bytes, GSP signed, except GPOS which is 2 bytes
@@ -79,6 +79,9 @@ local NVARS, VARS, KPOPS, KLOC, KCONST, KOFF, RES, TYPED, PCU, GAPS = 36, 40, 44
 -- GREP's low 2 bits are the type of the value the gap's code has or wants: 0 an object, 1 an i64 (int), 2 an f64 (float).
 -- A push of an object has what's known of it in GB, a set of types like TI & co (0 anything)
 local GKIND, GA, GB, GINNER, GSP, GREP, GPOS, GAP = 0, 1, 2, 3, 4, 5, 6, 8
+-- A part of a record made by joined is these bytes, then its gaps, then its code: its code's length (2 bytes),
+-- count of gaps, NEED, TOP & FALL (signed) like a record's, & PFLAGS: 1 it falls through, 2 SLOTS, 4 PCU
+local PLEN, PNGAPS, PNEED, PTOP, PFALL, PFLAGS, PGAPS = 0, 2, 3, 4, 5, 6, 8
 -- Loads gap field off from the gap's address on the wasm stack
 local function gload(f, off)
 	if off == GPOS then
@@ -123,6 +126,35 @@ local function image(jit)
 		oplist[#oplist+1] = op
 	end
 	table.sort(oplist)
+	-- gap g's fields at at, facts what's known of each push's value by its sp
+	local function gap(at, g, facts)
+		putg(at + GKIND, assert(KIND[g.kind], g.kind), 1)
+		putg(at + GPOS, g.pos, 2)
+		if g.kind == 'arg' or g.kind == 'const' or g.kind == 'under' or g.kind == 'kcall' then
+			putg(at + GA, g[1], 1)
+		elseif g.kind == 'argty' then
+			-- how many bytes of code after it to leave out
+			putg(at + GB, g.skip, 1)
+		elseif g.kind == 'jmp' then
+			putg(at + GA, g[1] == 'arg' and 1 or 0, 1)
+			putg(at + GB, g[2], 1)
+		elseif g.kind == 'lget' or g.kind == 'lset' or g.kind == 'lload' then
+			-- the arg holding the index, & what to add to it (lload: how many)
+			putg(at + GA, g[1], 1)
+			putg(at + GB, g[2], 1)
+		elseif g.kind == 'flush' then
+			-- bytes after it to the end of its block, GA low & GB high
+			local skip = g.skip or 0
+			putg(at + GA, skip & 255, 1)
+			putg(at + GB, skip >> 8, 1)
+		end
+		putg(at + GINNER, g.inner or 0, 1)
+		putg(at + GSP, g.sp or 0, 1, true)
+		putg(at + GREP, g.rep or 0, 1)
+		if g.kind == 'push' then
+			putg(at + GB, facts[g.sp] or 0, 1)
+		end
+	end
 	local function record(p, len)
 		local rec = #img
 		for i = 1, GAPS + GAP * #p.gaps do
@@ -154,33 +186,7 @@ local function image(jit)
 			end
 		end
 		for i, g in ipairs(p.gaps) do
-			local at = rec + GAPS + GAP * (i - 1)
-			putg(at + GKIND, assert(KIND[g.kind], g.kind), 1)
-			putg(at + GPOS, g.pos, 2)
-			if g.kind == 'arg' or g.kind == 'const' or g.kind == 'under' then
-				putg(at + GA, g[1], 1)
-			elseif g.kind == 'argty' then
-				-- how many bytes of code after it to leave out
-				putg(at + GB, g.skip, 1)
-			elseif g.kind == 'jmp' then
-				putg(at + GA, g[1] == 'arg' and 1 or 0, 1)
-				putg(at + GB, g[2], 1)
-			elseif g.kind == 'lget' or g.kind == 'lset' or g.kind == 'lload' then
-				-- the arg holding the index, & what to add to it (lload: how many)
-				putg(at + GA, g[1], 1)
-				putg(at + GB, g[2], 1)
-			elseif g.kind == 'flush' then
-				-- bytes after it to the end of its block, GA low & GB high
-				local skip = g.skip or 0
-				putg(at + GA, skip & 255, 1)
-				putg(at + GB, skip >> 8, 1)
-			end
-			putg(at + GINNER, g.inner or 0, 1)
-			putg(at + GSP, g.sp or 0, 1, true)
-			putg(at + GREP, g.rep or 0, 1)
-			if g.kind == 'push' then
-				putg(at + GB, facts[g.sp] or 0, 1)
-			end
+			gap(rec + GAPS + GAP * (i - 1), g, facts)
 		end
 		local code = blob(p.code)
 		put(rec + CODE, code[1])
@@ -219,19 +225,80 @@ local function image(jit)
 	for _, op in ipairs(oplist) do
 		put(op * 4, record(jit.ops[op], jit.oplen[op]))
 	end
+	local lists = { 'dcalls', 'drets', 'dchains', 'dcalls2', 'dcalls2k', 'dcalls2n', 'icalls', 'vsels', 'dcalls3', 'concatns', 'dcallvs' }
+	-- The parts of records joined makes, all from L.parts on, so a recipe has each as 2 bytes from there.
+	-- Each smaller than a record: see PLEN & co, then its gaps, then its code
+	local parts = {}
+	L.parts = #img
+	local function partrec(p)
+		if parts[p] then
+			return parts[p]
+		end
+		local rec = #img - L.parts
+		parts[p] = rec
+		rec = #img
+		for i = 1, PGAPS + GAP * #p.gaps do
+			img[rec + i] = 0
+		end
+		putg(rec + PLEN, #p.code, 2)
+		putg(rec + PNGAPS, #p.gaps, 1)
+		putg(rec + PNEED, p.need, 1)
+		putg(rec + PTOP, p.top, 1)
+		putg(rec + PFALL, p.fall or 0, 1, true)
+		putg(rec + PFLAGS, (p.fall and 1 or 0) | (p.slots and 2 or 0) | (p.pcu and 4 or 0), 1)
+		for i, g in ipairs(p.gaps) do
+			gap(rec + PGAPS + GAP * (i - 1), g, {})
+		end
+		blob(p.code)
+		return parts[p]
+	end
+	for _, k in ipairs(lists) do
+		local ps = jit[k]
+		for i = 1, ps.n or #ps do
+			for _, part in ipairs(ps.recipes and ps.recipes[i] or {}) do
+				partrec(part)
+			end
+		end
+	end
+	assert(#img - L.parts < 0x10000, 'parts past 2 byte offsets')
 	-- the direct call & return pieces' records, & the inlined builtins', a list of them each (0 for none), see body
 	for _, k in ipairs{ 'nopiece', 'dcallt', 'leave', 'inret', 'idxk', 'idxkt', 'setk', 'setkt', 'dcallstk', 'dcallall', 'dcallpush' } do
 		L[k] = record(jit[k], 0)
 	end
-	for _, k in ipairs{ 'dcalls', 'drets', 'dchains', 'dcalls2', 'dcalls2n', 'icalls', 'vsels', 'dcalls3', 'concatns', 'dcallvs' } do
-		local recs = {}
+	-- A list with recipes has where each recipe is with its top bit set, in place of the record joined makes from it
+	-- (see there). A recipe is the count of parts & the parts, 2 bytes each
+	local arena = 0
+	for _, k in ipairs(lists) do
+		local ps = jit[k]
+		local recs, n = {}, ps.n or #ps
 		-- concatns stand in for ConcatN's own record, caninl steps over the op by their length
 		local len = k == 'concatns' and jit.oplen[bcops.ConcatN] or 0
-		for i, p in ipairs(jit[k]) do
-			recs[i] = p and record(p, len) or 0
+		for i = 1, n do
+			recs[i] = ps[i] and record(ps[i], len) or 0
+		end
+		-- record i of a list with recipes is made by joined from the parts recipes[i] lists
+		for i = 1, n do
+			local parts = ps.recipes and ps.recipes[i]
+			if parts then
+				local size = GAPS
+				for _, part in ipairs(parts) do
+					size = size + GAP * #part.gaps + #part.code
+				end
+				arena = arena + (size + 3 & ~3)
+				local at = #img
+				for x = 1, 2 * (#parts + 1) do
+					img[at + x] = 0
+				end
+				putg(at, #parts, 2)
+				for x, part in ipairs(parts) do
+					putg(at + 2 * x, partrec(part), 2)
+				end
+				assert(recs[i] == 0)
+				recs[i] = at | 0x80000000
+			end
 		end
 		local list = #img
-		for i = 1, 4 * #recs do
+		for i = 1, 4 * n do
 			img[list + i] = 0
 		end
 		for i, r in ipairs(recs) do
@@ -273,8 +340,14 @@ local function image(jit)
 	L.dargs = jit.dargs
 	L.slot0 = jit.slot0
 	L.nslot = jit.nslot
-	L.out = (#img + 7) & ~7
-	mem.sz = (#img >> 16) + 2
+	-- joined's records go in the arena, the i32 at anext is where its next one goes
+	L.anext = (#img + 3) & ~3
+	for i = #img + 1, L.anext + 4 do
+		img[i] = 0
+	end
+	put(L.anext, L.anext + 4)
+	L.out = (L.anext + 4 + arena + 7) & ~7
+	mem.sz = (L.out >> 16) + 2
 	return img
 end
 
@@ -1063,6 +1136,238 @@ end)
 -- how deep they nest, how many, & most params & locals they have
 local JITROUNDS = 5
 local INLONE, INLTOT, INLALL, INLDEPTH, INLN, INLLOC = 220, 400, 1600, 3, 48, 256
+-- Record i (from 0) of a list with recipes (see image): when it's a recipe, its parts joined in the arena,
+-- which then takes its place in the list. Their code goes one after another, each part's gaps moved by the code
+-- & the pushes less pops before it
+local joined = func(i32, i32, i32, function(f, list, i)
+	local r, rp, cnt, x, p, y, ngaps, clen, cpos, gat, src, sp, low, top, falls, slots, pcu = f:locals(i32, 17)
+	-- part x of the recipe
+	local function part()
+		f:load(rp)
+		f:load(x)
+		f:i32(1)
+		f:shl()
+		f:add()
+		f:i32load16u(2)
+		f:i32(L.parts)
+		f:add()
+	end
+	local function eachpart(fn)
+		f:i32(0)
+		f:store(x)
+		f:block(function(done)
+			f:loop(function(again)
+				f:load(x)
+				f:load(cnt)
+				f:geu()
+				f:brif(done)
+				part()
+				f:store(p)
+				fn()
+				f:load(x)
+				f:i32(1)
+				f:add()
+				f:store(x)
+				f:br(again)
+			end)
+		end)
+	end
+	local function add(to, fn)
+		f:load(to)
+		fn()
+		f:add()
+		f:store(to)
+	end
+	f:load(list)
+	f:load(i)
+	f:i32(2)
+	f:shl()
+	f:add()
+	f:i32load()
+	f:tee(r)
+	f:i32(0)
+	f:ges()
+	f:iff(function()
+		f:load(r)
+		f:ret()
+	end)
+	-- the recipe: its count of parts, then them
+	f:load(r)
+	f:i32(0x7fffffff)
+	f:band()
+	f:tee(rp)
+	f:i32load16u()
+	f:store(cnt)
+	eachpart(function()
+		add(ngaps, function()
+			f:load(p)
+			f:i32load8u(PNGAPS)
+		end)
+		add(clen, function()
+			f:load(p)
+			f:i32load16u(PLEN)
+		end)
+	end)
+	-- the record, its gaps, then its code
+	f:i32(0)
+	f:i32load(L.anext)
+	f:tee(r)
+	f:i32(GAPS)
+	f:add()
+	f:tee(gat)
+	f:load(ngaps)
+	f:i32(GAP)
+	f:mul()
+	f:add()
+	f:store(cpos)
+	f:i32(0)
+	f:load(cpos)
+	f:load(clen)
+	f:add()
+	f:i32(3)
+	f:add()
+	f:i32(-4)
+	f:band()
+	f:i32store(L.anext)
+	f:i32(0)
+	f:store(clen)
+	f:i32(1)
+	f:store(falls)
+	f:i32(1)
+	f:store(slots)
+	eachpart(function()
+		f:load(cpos)
+		f:load(clen)
+		f:add()
+		f:load(p)
+		f:i32(PGAPS)
+		f:add()
+		f:load(p)
+		f:i32load8u(PNGAPS)
+		f:i32(GAP)
+		f:mul()
+		f:add()
+		f:load(p)
+		f:i32load16u(PLEN)
+		f:memcopy()
+		f:i32(0)
+		f:store(y)
+		f:block(function(done)
+			f:loop(function(again)
+				f:load(y)
+				f:load(p)
+				f:i32load8u(PNGAPS)
+				f:geu()
+				f:brif(done)
+				f:load(p)
+				f:i32(PGAPS)
+				f:add()
+				f:load(y)
+				f:i32(GAP)
+				f:mul()
+				f:add()
+				f:store(src)
+				f:load(gat)
+				f:load(src)
+				f:i32(GAP)
+				f:memcopy()
+				f:load(gat)
+				f:load(src)
+				f:i32load16u(GPOS)
+				f:load(clen)
+				f:add()
+				f:i32store16(GPOS)
+				f:load(gat)
+				f:load(src)
+				f:i32load8s(GSP)
+				f:load(sp)
+				f:add()
+				f:i32store8(GSP)
+				add(gat, function()
+					f:i32(GAP)
+				end)
+				add(y, function()
+					f:i32(1)
+				end)
+				f:br(again)
+			end)
+		end)
+		-- the most it pops below where the record started, & pushes above
+		f:load(sp)
+		f:load(p)
+		f:i32load8u(PNEED)
+		f:sub()
+		f:tee(y)
+		f:load(low)
+		f:load(y)
+		f:load(low)
+		f:lts()
+		f:select()
+		f:store(low)
+		f:load(sp)
+		f:load(p)
+		f:i32load8u(PTOP)
+		f:add()
+		f:tee(y)
+		f:load(top)
+		f:load(y)
+		f:load(top)
+		f:gts()
+		f:select()
+		f:store(top)
+		f:load(falls)
+		f:load(p)
+		f:i32load8u(PFLAGS)
+		f:i32(1)
+		f:band()
+		f:band()
+		f:store(falls)
+		f:load(slots)
+		f:load(p)
+		f:i32load8u(PFLAGS)
+		f:i32(1)
+		f:shru()
+		f:i32(1)
+		f:band()
+		f:band()
+		f:store(slots)
+		f:load(pcu)
+		f:load(p)
+		f:i32load8u(PFLAGS)
+		f:i32(2)
+		f:shru()
+		f:i32(1)
+		f:band()
+		f:bor()
+		f:store(pcu)
+		add(sp, function()
+			f:load(p)
+			f:i32load8s(PFALL)
+		end)
+		add(clen, function()
+			f:load(p)
+			f:i32load16u(PLEN)
+		end)
+	end)
+	for _, fv in ipairs{ { NEED, function() f:i32(0) f:load(low) f:sub() end }, { TOP, top }, { FALL, sp },
+			{ FALLS, falls }, { SLOTS, slots }, { PCU, pcu }, { CODE, cpos }, { CODELEN, clen }, { NGAPS, ngaps } } do
+		f:load(r)
+		if type(fv[2]) == 'function' then
+			fv[2]()
+		else
+			f:load(fv[2])
+		end
+		f:i32store(fv[1])
+	end
+	f:load(list)
+	f:load(i)
+	f:i32(2)
+	f:shl()
+	f:add()
+	f:load(r)
+	f:i32store()
+	f:load(r)
+end)
 -- The record of a call of builtin v with argc args keeping retc results inlined, or 0.
 -- tail is 1 at a ReturnCall, where it has to give exactly 1 result
 local icallof = func(V, i32, i32, i32, i32, function(f, v, argc, retc, tail)
@@ -1090,14 +1395,15 @@ local icallof = func(V, i32, i32, i32, i32, function(f, v, argc, retc, tail)
 						f:ret()
 					end)
 				end
+				f:i32(L.icalls)
 				f:load(argc)
 				f:i32(JITNRES + 1)
 				f:mul()
 				f:load(retc)
 				f:add()
-				f:i32(2)
-				f:shl()
-				f:i32load(L.icalls + 4 * (bix - 1) * (JITNARG + 1) * (JITNRES + 1))
+				f:i32((bix - 1) * (JITNARG + 1) * (JITNRES + 1))
+				f:add()
+				f:call(joined)
 				f:ret()
 			end)
 		end
@@ -1121,6 +1427,75 @@ local called = func(R.functy, i32, V, function(f, fn, pc)
 	f:i32(1)
 	f:add()
 	f:arrayget(vals)
+end)
+-- The function eval saw the call op at pc in fn call when it's a Lua function with a jitcell that isn't vararg,
+-- for vm.jitpieces' dcalls2k, else null
+local knownfn = func(R.functy, i32, R.functy, function(f, fn, pc)
+	local v = f:locals(V)
+	local kf = f:locals(R.functy)
+	f:load(fn)
+	f:load(pc)
+	f:call(called)
+	f:tee(v)
+	f:reftest(M.ref(functy))
+	f:iff(function()
+		f:load(v)
+		f:refcast(R.functy)
+		f:tee(kf)
+		f:structget(functy, 'jit')
+		f:refisnull()
+		f:eqz()
+		f:load(kf)
+		f:structget(functy, 'isdotdotdot', false)
+		f:eqz()
+		f:band()
+		f:iff(function()
+			f:load(kf)
+			f:ret()
+		end)
+	end)
+	f:refnull(functy)
+end)
+-- 1 when knownfn gives a function for a ReturnCall of argc args at pc in fn that dtailk can take:
+-- one from load (frame.isluafn) taking at least argc params
+local knowntail = func(R.functy, i32, i32, i32, function(f, fn, pc, argc)
+	local kf = f:locals(R.functy)
+	f:load(fn)
+	f:load(pc)
+	f:call(knownfn)
+	f:tee(kf)
+	f:refisnull()
+	f:iff(i32, function()
+		f:i32(0)
+	end, function()
+		f:load(kf)
+		f:call(frame.isluafn)
+		f:load(kf)
+		f:structget(functy, 'paramc')
+		f:load(argc)
+		f:geu()
+		f:band()
+	end)
+end)
+-- knownfn's fn's jitcell id for n 0, paramc for 1, paramc + localc for 2
+local knownv = func(R.functy, i32, i32, function(f, fn, n)
+	f:load(n)
+	f:iff(i32, function()
+		f:load(fn)
+		f:structget(functy, 'paramc')
+		f:load(fn)
+		f:structget(functy, 'localc')
+		f:i32(0)
+		f:load(n)
+		f:i32(2)
+		f:eq()
+		f:select()
+		f:add()
+	end, function()
+		f:load(fn)
+		f:structget(functy, 'jit')
+		f:structget(alloc.jitcell, 'id')
+	end)
 end)
 -- The i31 at ix in fn's jitcell.calls, 0 when it's not one
 local sawbits = func(R.functy, i32, i32, function(f, fn, ix)
@@ -1477,10 +1852,9 @@ local body = func(R.functy, i32, function(f, fn)
 		f:iff(i32, function()
 			f:i32(L.dcallall)
 		end, function()
+			f:i32(L.dcalls2)
 			f:load(t2)
-			f:i32(2)
-			f:shl()
-			f:i32load(L.dcalls2)
+			f:call(joined)
 		end)
 	end
 	local function int(x)
@@ -2628,6 +3002,29 @@ local body = func(R.functy, i32, function(f, fn)
 					f:iff(function()
 						f:load(ir)
 						f:store(rec)
+					end, function()
+						-- a Lua function eval saw called here: dcalls2k[retc]
+						f:load(t2)
+						f:i32(JITNRES)
+						f:leu()
+						f:iff(function()
+							f:load(cfn)
+							f:load(at)
+							f:call(knownfn)
+							f:refisnull()
+							f:eqz()
+							f:iff(function()
+								set(dc, function()
+									f:load(k)
+									f:i32(1)
+									f:add()
+								end, function()
+									f:i32(L.dcalls2k)
+									f:load(t2)
+									f:call(joined)
+								end)
+							end)
+						end)
 					end)
 					set(dc, lo(k), lo(rec))
 				end)
@@ -2817,7 +3214,12 @@ local body = func(R.functy, i32, function(f, fn)
 					f:i32(2)
 					f:shl()
 					f:add()
-					f:i32load(L.dchains)
+					f:store(rec)
+					f:i32(L.dchains)
+					f:load(rec)
+					f:i32(2)
+					f:shru()
+					f:call(joined)
 					f:store(rec)
 					set(dc, lo(k), lo(rec))
 					set(dc, function()
@@ -2825,15 +3227,14 @@ local body = func(R.functy, i32, function(f, fn)
 						f:i32(1)
 						f:add()
 					end, function()
+						f:i32(L.dcalls2)
 						f:load(t2)
 						f:i32(JITNRES + 1)
 						f:load(t)
 						f:i32(bcops.Call)
 						f:eq()
 						f:select()
-						f:i32(2)
-						f:shl()
-						f:i32load(L.dcalls2)
+						f:call(joined)
 					end)
 				end)
 			end)
@@ -3070,6 +3471,22 @@ local body = func(R.functy, i32, function(f, fn)
 							f:i32(1)
 							f:add()
 						end, int(L.dcallt))
+					end, function()
+						-- a Lua function eval saw called here: dcalls2k's tail call
+						f:load(cfn)
+						f:load(at)
+						f:load(j)
+						f:call(knowntail)
+						f:iff(function()
+							set(dc, function()
+								f:load(k)
+								f:i32(1)
+								f:add()
+							end, function()
+								f:i32(0)
+								f:i32load(L.dcalls2k + 4 * (JITNRES + 1))
+							end)
+						end)
 					end)
 				end, function()
 					-- else dcallstk, from the Lua stack, like a Call's
@@ -6257,6 +6674,16 @@ local body = func(R.functy, i32, function(f, fn)
 				f:arrayget(vals)
 				rep()
 				f:call(constv)
+			end)
+			-- the callee of dcalls2k: its jitcell id, paramc, or paramc + localc
+			case('kcall', function()
+				w:i32(function()
+					f:load(cfn)
+					f:load(at)
+					f:call(knownfn)
+					gapi(GA)
+					f:call(knownv)
+				end)
 			end)
 			-- an inlined builtin's arg known to be an int or a float: its type, in place of the GB bytes after
 			-- the gap that work it out, see vm's Typeck. Nothing otherwise, & those bytes run
