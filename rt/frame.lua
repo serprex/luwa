@@ -2276,6 +2276,110 @@ local sawidx = func(R.functy, i32, V, V, V, void, function(f, fn, ix, v, t, k)
 	f:refi31()
 	f:arrayset(vals)
 end)
+-- The most array or hash room sawtbl puts in a TblNew's size
+local TBLGROW = 64
+-- Eval made table t at the TblNew whose arg is at pc in fn. The table made there before is kept in fn's jitcell.calls
+-- at pc: it's grown since, so raise the arg to its array & hash size, each up to TBLGROW. The next tables made there,
+-- & JIT'd code, start that big & don't grow one key at a time
+local sawtbl = func(R.functy, i32, R.tbl, void, function(f, fn, pc, t)
+	local calls = f:locals(R.vals)
+	local bc = f:locals(R.bytes)
+	local old = f:locals(V)
+	local sz, n = f:locals(i32, 2)
+	f:load(fn)
+	f:structget(functy, 'jit')
+	f:structget(alloc.jitcell, 'calls')
+	f:tee(calls)
+	f:refisnull()
+	f:iff(function()
+		f:ret()
+	end)
+	f:load(calls)
+	f:load(pc)
+	f:arrayget(vals)
+	f:store(old)
+	f:load(calls)
+	f:load(pc)
+	f:load(t)
+	f:arrayset(vals)
+	f:load(old)
+	f:reftest(M.ref(tbl))
+	f:eqz()
+	f:iff(function()
+		f:ret()
+	end)
+	f:load(fn)
+	f:structget(functy, 'bc')
+	f:tee(bc)
+	f:load(pc)
+	f:call(bcarg)
+	f:store(sz)
+	-- na: the bigger of the old table's asize (at most TBLGROW) & the arg's array size
+	local na = f:locals(i32)
+	f:load(old)
+	f:refcast(R.tbl)
+	f:structget(tbl, 'asize')
+	f:tee(na)
+	f:i32(TBLGROW)
+	f:load(na)
+	f:i32(TBLGROW)
+	f:ltu()
+	f:select()
+	f:tee(na)
+	f:load(sz)
+	f:i32(0xffff)
+	f:band()
+	f:tee(n)
+	f:load(na)
+	f:load(n)
+	f:gtu()
+	f:select()
+	f:store(na)
+	-- n: the same for hlen & the hash size, with na: the new arg
+	f:load(old)
+	f:refcast(R.tbl)
+	f:structget(tbl, 'hlen')
+	f:tee(n)
+	f:i32(TBLGROW)
+	f:load(n)
+	f:i32(TBLGROW)
+	f:ltu()
+	f:select()
+	f:tee(n)
+	f:load(sz)
+	f:i32(16)
+	f:shru()
+	f:load(n)
+	f:load(sz)
+	f:i32(16)
+	f:shru()
+	f:gtu()
+	f:select()
+	f:i32(16)
+	f:shl()
+	f:load(na)
+	f:bor()
+	f:tee(n)
+	f:load(sz)
+	f:eq()
+	f:iff(function()
+		f:ret()
+	end)
+	for k = 0, 3 do
+		f:load(bc)
+		f:load(pc)
+		if k > 0 then
+			f:i32(k)
+			f:add()
+		end
+		f:load(n)
+		if k > 0 then
+			f:i32(k * 8)
+			f:shru()
+		end
+		f:arrayset(bytes)
+	end
+end)
 -- The JIT'd code of the function at base-1 in st guessed a type wrong: mark it at ix in fn's jitcell.calls
 -- (that function's when fn is null) so it isn't guessed again. -1 isn't known, then nothing is guessed again
 local typefail = func(R.functy, R.stack, i32, i32, void, function(f, fn, st, base, ix)
@@ -4349,6 +4453,7 @@ return {
 	sawcall = sawcall,
 	sawtype = sawtype,
 	sawidx = sawidx,
+	sawtbl = sawtbl,
 	typefail = typefail,
 	slowfail = slowfail,
 	badentry = badentry,

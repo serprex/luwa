@@ -819,6 +819,20 @@ defMop('SawIdx', function(mop, ctx)
 		f:call(frame.sawidx)
 	end)
 end)
+defMop('SawTbl', function(mop, ctx)
+	if ctx.jit or ctx.hooked then
+		return
+	end
+	local t = newreg(ctx, 'tbl')
+	resolve(ctx, mop[1])
+	cg(ctx, function(f)
+		f:store(t.r)
+		f:load(ctx.fn.r)
+		f:load(ctx.pc.r)
+		f:load(t.r)
+		f:call(frame.sawtbl)
+	end)
+end)
 -- JIT only: a value known to be of a type, it's the value
 defEmit('Known', function() end)
 -- JIT only, the typed ops' mops (microbc's tops). rep is how jit.lua numbers the types: 1 i64, 2 f64
