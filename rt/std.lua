@@ -912,8 +912,8 @@ local std_string_sub = func(function(f)
 	f:call(tmppush)
 end)
 
--- table.insert(t, v) on a table without a metatable: t[#t + 1] = v. # is the raw length.
--- Anything else goes to argerror, which runs the prelude's table.insert
+-- table.insert(t, v) on a table whose metatable, if any, has no __len & no __newindex: t[#t + 1] = v.
+-- # is the raw length. Anything else goes to argerror, which runs the prelude's table.insert
 local std_table_insert = func(function(f)
 	local t = f:locals(R.tbl)
 	local v = f:locals(V)
@@ -939,7 +939,17 @@ local std_table_insert = func(function(f)
 	f:refisnull()
 	f:eqz()
 	f:iff(function()
-		raise(f)
+		for _, k in ipairs{ '__len', '__newindex' } do
+			f:load(t)
+			f:loadg(GS[k])
+			f:i32(frame.metabits[k])
+			f:call(frame.metaget)
+			f:refisnull()
+			f:eqz()
+			f:iff(function()
+				raise(f)
+			end)
+		end
 	end)
 	f:load(t)
 	f:load(t)

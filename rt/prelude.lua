@@ -2114,7 +2114,7 @@ function table.create(narr, nrec)
 	end
 	return tblnew(narr, nrec)
 end
--- table.insert is wasm, which leaves anything but an append to a table without a metatable to argerror,
+-- table.insert is wasm, which leaves anything but an append to a table without __len & __newindex to argerror,
 -- which calls this
 local tinsert <const> = function(list, ...)
 	local n = _select('#', ...)
