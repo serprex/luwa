@@ -842,6 +842,8 @@ end
 mkMop('Saw', { stmt = true, arg = {'obj'} })
 -- Saw for an Idx: the value, the table & the key
 mkMop('SawIdx', { stmt = true, arg = {'obj', 'obj', 'obj'} })
+-- eval made a table at TblNew, for frame.sawtbl to size the next ones
+mkMop('SawTbl', { stmt = true, arg = {'tbl'} })
 local IfMop = mkMop('If', {
 	stmt = true,
 	arg = { 'i32' },
@@ -1191,15 +1193,17 @@ op(bc.Len, function(b)
 	local a = b:Pop()
 	b:Typeck({a}, {
 		{types.str, function(b, s) b:Push(b:IntObjFromInt(LoadStrLen(s))) end},
+		{types.tbl, function(b, t)
+			local function len(b) b:Push(b:IntObjFromInt(b:LoadTblLen(t))) end
+			-- a table without a metatable has no __len to look for
+			b:If(Truthy(Meta(t)), function(b)
+				local h = b:MetaGet(t, Str('__len'))
+				b:If(Truthy(h), function(b) b:CallMeta('norm', h, a, a) end, len)
+			end, len)
+		end},
 	}, function(b)
 		local h = b:MetaGet(a, Str('__len'))
-		b:If(Truthy(h),
-			function(b) b:CallMeta('norm', h, a, a) end,
-			function(b)
-				b:Typeck({a}, {
-					{types.tbl, function(b, t) b:Push(b:IntObjFromInt(b:LoadTblLen(t))) end},
-				}, function(b) b:Error('len', a) end)
-			end)
+		b:If(Truthy(h), function(b) b:CallMeta('norm', h, a, a) end, function(b) b:Error('len', a) end)
 	end)
 end)
 
@@ -1216,8 +1220,12 @@ for _, t in ipairs{ I, F } do
 	top(bc.Neg, { t }, function(b) b:PushN(Negate(b:PopN(t))) end)
 end
 
--- Arg is the constructor's size, na | nh << 16
-op(bc.TblNew, function(b) b:Push(b:NewTbl(Arg(0))) end)
+-- Arg is the constructor's size, na | nh << 16, raised by eval to what tables made here grew to
+op(bc.TblNew, function(b)
+	local t = b:NewTbl(Arg(0))
+	b:SawTbl(t)
+	b:Push(t)
+end)
 -- Table stays on the stack, constructors keep adding to it
 op(bc.TblAdd, function(b)
 	local v = b:Pop()
