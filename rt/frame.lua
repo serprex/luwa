@@ -2424,6 +2424,59 @@ local typefail = func(R.functy, R.stack, i32, i32, void, function(f, fn, st, bas
 	f:i32(-2)
 	f:call(jitfail)
 end)
+-- typefail for a guessed value on top of st. When it's an int or a float only its type is marked, so the next guess
+-- can be a number of either type
+local typefailtop = func(R.functy, R.stack, i32, i32, void, function(f, fn, st, base, ix)
+	local v = f:locals(V)
+	f:load(st)
+	f:structget(alloc.stack, 'arr')
+	f:load(st)
+	f:structget(alloc.stack, 'len')
+	f:i32(1)
+	f:sub()
+	f:arrayget(vals)
+	f:tee(v)
+	f:reftest(M.ref(M.heap.i31))
+	f:load(v)
+	f:reftest(M.ref(alloc.int))
+	f:bor()
+	f:load(v)
+	f:reftest(M.ref(alloc.float))
+	f:bor()
+	f:load(ix)
+	f:i32(0)
+	f:ges()
+	f:band()
+	f:eqz()
+	f:iff(function()
+		f:load(fn)
+		f:load(st)
+		f:load(base)
+		f:load(ix)
+		f:call(typefail)
+		f:ret()
+	end)
+	f:load(fn)
+	f:refisnull()
+	f:iff(function()
+		f:load(st)
+		f:structget(alloc.stack, 'arr')
+		f:load(base)
+		f:i32(1)
+		f:sub()
+		f:arrayget(vals)
+		f:refcast(R.functy)
+		f:store(fn)
+	end)
+	f:load(fn)
+	f:load(ix)
+	f:load(v)
+	f:call(sawtype)
+	f:load(st)
+	f:load(base)
+	f:i32(-2)
+	f:call(jitfail)
+end)
 -- The op at ix - 1 in the JIT'd code of the function at base-1 in st took a slow path its code left out, & eval
 -- does the op. Mark it at ix in jitcell.calls so the code made next time has that path
 local slowfail = func(R.stack, i32, i32, void, function(f, st, base, ix)
@@ -4455,6 +4508,7 @@ return {
 	sawidx = sawidx,
 	sawtbl = sawtbl,
 	typefail = typefail,
+	typefailtop = typefailtop,
 	slowfail = slowfail,
 	badentry = badentry,
 	callchain = callchain,
