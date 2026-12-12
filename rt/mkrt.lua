@@ -41,7 +41,7 @@ for _, f in ipairs{ _stack.tmppush, _stack.tmppop, _stack.reserve, _stack.sget, 
 		require('frame').dsetup, require('frame').dsetupk, require('frame').ddone, require('frame').dpop, require('frame').unlazy, require('frame').dtail, require('frame').dtailk,
 		require('frame').inlfn, require('frame').strslot, require('frame').strscan, require('frame').intslot, require('frame').idxget, require('frame').idxset,
 		require('frame').idxgeti, require('frame').idxseti, require('frame').idxsetf, require('frame').idxgetf, require('frame').idxgets, require('frame').idxsets,
-		require('frame').forstep,
+		require('frame').forstep, require('frame').vargc, require('frame').varg,
 		require('alloc').boxi64, require('alloc').newf64, require('alloc').typeof } do
 	inline[assert(f)] = true
 end
