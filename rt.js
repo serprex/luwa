@@ -269,6 +269,7 @@ class FFI {
 		// files & processes for _luwa.host
 		this.io = new HostIO();
 		this.hostargs = null;
+		this.hoststrs = new WeakMap();
 	}
 	newtbl() {
 		return this.mod.newtbl();
@@ -330,10 +331,26 @@ class FFI {
 	// _luwa.host(op, a, b) from Lua, see hostio.js. Ops get Lua values & give one back
 	host(op, a, b) {
 		const m = this.mod;
+		// Lua strings don't change, so each one's text is kept once decoded.
+		// Op names & formats like 'l' are constants, the same object each call
+		const strs = this.hoststrs;
 		// how ops read their args, made on the first call
 		const h = this.hostargs ||= {
 			bytes: v => this.strbytes(v),
-			str: v => dec.decode(this.strbytes(v)),
+			// a view of jitmem, good until the next call into rt.wasm
+			view: v => {
+				const at = m.strtomem(v);
+				return new Uint8Array(m.jitmem.buffer, at, m.strlen(v));
+			},
+			str: v => {
+				let s = strs.get(v);
+				if (s === undefined) {
+					// a property key is interned by V8, so ops' switch compares pointers
+					s = Object.keys({ [dec.decode(this.strbytes(v))]: 0 })[0];
+					strs.set(v, s);
+				}
+				return s;
+			},
 			int: v => m.intval(v),
 			isint: v => m.typeof(v) === 0,
 		};

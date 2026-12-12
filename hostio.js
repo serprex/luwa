@@ -77,8 +77,8 @@ class File {
 		// bytes read ahead, rbuf[rpos] is next
 		this.rbuf = null;
 		this.rpos = 0;
-		// bytes waiting to be written
-		this.wbuf = [];
+		// bytes waiting to be written are wbuf's first wlen, wbuf is made on the first write
+		this.wbuf = null;
 		this.wlen = 0;
 		// like C's: stdout is line buffered on a terminal & full buffered otherwise, stderr has no buffer
 		this.vbuf = fd > 2 ? 'full' : fd === 1 && fs ? (tty.isatty(1) ? 'line' : 'full') : 'no';
@@ -101,12 +101,15 @@ class File {
 	// Write out the buffer. On failure the bytes are dropped, like glibc's, & it throws
 	flush() {
 		if (!this.wlen) return;
-		const data = concat(this.wbuf, this.wlen);
-		this.wbuf = [];
+		const n = this.wlen;
 		this.wlen = 0;
 		pending.delete(this);
+		this.out(this.wbuf.subarray(0, n));
+	}
+	// Writes data now. It may be a view of a buffer that gets reused, so it's copied to be kept
+	out(data) {
 		if (this.cmd !== null) {
-			this.input = this.input ? concat([this.input, data], this.input.length + data.length) : data;
+			this.input = this.input ? concat([this.input, data], this.input.length + data.length) : data.slice();
 			return;
 		}
 		if (!fs) {
@@ -120,13 +123,19 @@ class File {
 		}
 		if (this.seekable) this.pos = this.append ? fs.fstatSync(this.fd).size : this.pos + off;
 	}
+	// bytes may be a view of wasm memory, it isn't kept
 	write(bytes) {
 		if (!this.w) throw syserr('EBADF');
 		this.dropread();
-		this.wbuf.push(bytes);
+		if (this.wlen + bytes.length > BUFSIZ) this.flush();
+		if (bytes.length >= BUFSIZ) {
+			this.out(bytes);
+			return;
+		}
+		if (!this.wlen) pending.add(this);
+		(this.wbuf ||= new Uint8Array(BUFSIZ)).set(bytes, this.wlen);
 		this.wlen += bytes.length;
-		pending.add(this);
-		if (this.vbuf === 'no' || this.wlen >= BUFSIZ || this.vbuf === 'line' && bytes.includes(10)) this.flush();
+		if (this.vbuf === 'no' || this.vbuf === 'line' && bytes.includes(10)) this.flush();
 	}
 	// Read more into rbuf, false at end of file
 	fill() {
@@ -181,6 +190,15 @@ class File {
 	}
 	// A line, with its newline when keep. null at end of file
 	readline(keep) {
+		// most lines are whole in the buffer
+		if (this.rbuf) {
+			const e = this.rbuf.indexOf(10, this.rpos);
+			if (e >= 0) {
+				const line = this.rbuf.subarray(this.rpos, keep ? e + 1 : e);
+				this.rpos = e + 1;
+				return line;
+			}
+		}
 		const out = [];
 		let got = 0, nl = false;
 		while (!nl) {
@@ -323,7 +341,7 @@ export class HostIO {
 			return false;
 		}
 	}
-	// h gives the args as JS: h.str(v), h.int(v), h.isint(v)
+	// h gives the args as JS: h.str(v), h.bytes(v), h.view(v), h.int(v), h.isint(v)
 	op(op, a, b, h) {
 		const file = () => this.files[Number(h.int(a))];
 		switch (op) {
@@ -363,7 +381,7 @@ export class HostIO {
 				return null;
 			}
 			case 'write':
-				file().write(h.bytes(b));
+				file().write(h.view(b));
 				return true;
 			case 'flush':
 				file().flush();

@@ -2369,51 +2369,58 @@ local stdin <const>, stdout <const>, stderr = mkfile(0), mkfile(1), mkfile(2)
 io.stdin, io.stdout, io.stderr = stdin, stdout, stderr
 local io_in, io_out = stdin, stdout
 
+-- Reads one format, the arg number argn of argc. false when the host op failed
+local readfmt <const> = function(fd, fmt, argn, argc)
+	if _type(fmt) == 'number' then
+		fmt = checkint(fmt, argn, 'read', argc)
+		-- a negative count is huge as C's size_t
+		return host('read', fd, fmt < 0 and maxint or fmt)
+	end
+	fmt = checkstr(fmt, argn, 'read', argc)
+	local c = string_byte(fmt, 1)
+	if c == 42 then -- old style '*a'
+		c = string_byte(fmt, 2)
+	end
+	if c == 110 then -- n
+		local v = host('read', fd, 'n')
+		if v then
+			v = _tonumber(v)
+		end
+		return v
+	elseif c == 108 then -- l
+		return host('read', fd, 'l')
+	elseif c == 76 or c == 97 then -- L a
+		return host('read', fd, string_char(c))
+	end
+	argerr(argn, 'read', 'invalid format')
+end
 -- Reads each format, like g_read in liolib.c. first is the arg number of the first format.
 -- Stops at the first that fails, giving nil for it
 local readfmts <const> = function(fd, first, ...)
 	local n = _select('#', ...)
+	local v
 	if n == 0 then
-		local v = host('read', fd, 'l')
-		if v == false then
-			return ioerr()
-		end
-		return v
-	end
-	local res = {}
-	for i = 1, n do
-		local fmt = _select(i, ...)
-		local v
-		if _type(fmt) == 'number' then
-			fmt = checkint(fmt, i + first - 1, 'read', n + first - 1)
-			-- a negative count is huge as C's size_t
-			v = host('read', fd, fmt < 0 and maxint or fmt)
-		else
-			fmt = checkstr(fmt, i + first - 1, 'read', n + first - 1)
-			local c = string_byte(fmt, 1)
-			if c == 42 then -- old style '*a'
-				c = string_byte(fmt, 2)
+		v = host('read', fd, 'l')
+	elseif n == 1 then
+		v = readfmt(fd, ..., first, first)
+	else
+		local res = {}
+		for i = 1, n do
+			v = readfmt(fd, (_select(i, ...)), i + first - 1, n + first - 1)
+			if v == false then
+				return ioerr()
 			end
-			if c == 110 then -- n
-				v = host('read', fd, 'n')
-				if v then
-					v = _tonumber(v)
-				end
-			elseif c == 108 or c == 76 or c == 97 then -- l L a
-				v = host('read', fd, string_char(c))
-			else
-				argerr(i + first - 1, 'read', 'invalid format')
+			res[i] = v
+			if v == nil then
+				return table_unpack(res, 1, i)
 			end
 		end
-		if v == false then
-			return ioerr()
-		end
-		res[i] = v
-		if v == nil then
-			return table_unpack(res, 1, i)
-		end
+		return table_unpack(res, 1, n)
 	end
-	return table_unpack(res, 1, n)
+	if v == false then
+		return ioerr()
+	end
+	return v
 end
 -- Writes the args joined in one host call, like g_write. On failure also gives how many bytes got written
 local writeargs <const> = function(f, fd, first, ...)
@@ -2479,6 +2486,22 @@ local filelines <const> = function(f, close, ...)
 	local n <const> = _select('#', ...)
 	if n > 250 then
 		argerr(252, 'lines', 'too many arguments')
+	end
+	-- no formats reads a line, without readfmts' varargs
+	if n == 0 then
+		return function()
+			local fd = fds[f]
+			if not fd then
+				_error('file is already closed')
+			end
+			local v = host('read', fd, 'l')
+			if v then
+				return v
+			elseif v == false then
+				return readline(f, close, ioerr())
+			end
+			return readline(f, close, nil)
+		end
 	end
 	local fmts <const> = { ... }
 	return function()
