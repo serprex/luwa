@@ -8,7 +8,7 @@ local function counter()
 	return function() c = c + 1 return c end
 end
 local a, total = Acc.new(), 0
-for i = 1, 300000 do
+for i = 1, 2000000 do
 	local f = counter()
 	f() f()
 	a:add(f())

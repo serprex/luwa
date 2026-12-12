@@ -387,6 +387,14 @@ mkMop('Error', function(args)
 	end
 	return { arg = #args > 0 and arg or nil, exit = true, argfx = true }
 end)
+-- Slow(vals...): in eval's short version of an op (evalfast), push vals back & run the whole op in its own func
+mkMop('Slow', function(args)
+	local arg = {}
+	for i=1,#args do
+		arg[i] = 'obj'
+	end
+	return { arg = #args > 0 and arg or nil, exit = true }
+end)
 -- Builtin written in wasm, reads its own 1 byte arg
 mkMop('Syscall', {
 	alloc = true,
@@ -1031,6 +1039,14 @@ end
 -- These versions have no type checks.
 -- A version for objects comes after the i64 & f64 ones, as the first that fits is used
 local tops = {}
+-- Short versions of ops for eval, with only the common cases. Others end in a Slow, which runs ops[code].
+-- The JIT uses ops[code]
+local evalfast = {}
+local function fastop(code, fn)
+	local blk, err = mkblock(fn)
+	assert(not err, err)
+	evalfast[code] = blk
+end
 local function top(code, pat, fn)
 	local blk, err = mkblock(fn)
 	assert(not err, err)
@@ -1218,6 +1234,17 @@ op(bc.Len, function(b)
 		b:If(Truthy(h), function(b) b:CallMeta('norm', h, a, a) end, function(b) b:Error('len', a) end)
 	end)
 end)
+fastop(bc.Len, function(b)
+	local a = b:Pop()
+	b:Typeck({a}, {
+		{types.str, function(b, s) b:Push(b:IntObjFromInt(LoadStrLen(s))) end},
+		{types.tbl, function(b, t)
+			b:If(Truthy(Meta(t)),
+				function(b) b:Slow(a) end,
+				function(b) b:Push(b:IntObjFromInt(b:LoadTblLen(t))) end)
+		end},
+	}, function(b) b:Slow(a) end)
+end)
 
 op(bc.Neg, function(b)
 	local a = b:Pop()
@@ -1227,6 +1254,13 @@ op(bc.Neg, function(b)
 	}, function(b)
 		MetaOr(b, b:MetaGet(a, Str('__unm')), 'norm', 'arith', a, a)
 	end)
+end)
+fastop(bc.Neg, function(b)
+	local a = b:Pop()
+	b:Typeck({a}, {
+		{types.int, function(b, a) b:Push(NumObj(b, Negate(LoadInt(a)))) end},
+		{types.float, function(b, a) b:Push(NumObj(b, Negate(LoadFlt(a)))) end},
+	}, function(b) b:Slow(a) end)
 end)
 for _, t in ipairs{ I, F } do
 	top(bc.Neg, { t }, function(b) b:PushN(Negate(b:PopN(t))) end)
@@ -1495,6 +1529,18 @@ local function cmpop(code, cmp, metamethod, swap, res, ord)
 			end
 		end)
 	end)
+	fastop(code, function(b)
+		local y = b:Pop()
+		local x = b:Pop()
+		b:Typeck({x, y}, {
+			{types.int, types.int, function(b, x, y)
+				res(b, cmp(LoadInt(x), LoadInt(y)))
+			end},
+			{types.float, types.float, function(b, x, y)
+				res(b, cmp(LoadFlt(x), LoadFlt(y)))
+			end},
+		}, function(b) b:Slow(x, y) end)
+	end)
 	for _, c in ipairs(numpairs) do
 		local tx, ty = c[1], c[2]
 		top(code, { ty, tx }, function(b)
@@ -1548,6 +1594,20 @@ local function binmathop(code, floatlogic, intlogic, metamethod, zero)
 			MetaOr(b, b:BinMeta(x, y, Str(metamethod)), 'norm', 'arith', x, y)
 		end)
 	end)
+	if not zero then
+		fastop(code, function(b)
+			local y = b:Pop()
+			local x = b:Pop()
+			b:Typeck({x, y}, {
+				{types.int, types.int, function(b, x, y)
+					b:Push(NumObj(b, intlogic(LoadInt(x), LoadInt(y))))
+				end},
+				{types.float, types.float, function(b, x, y)
+					b:Push(NumObj(b, floatlogic(LoadFlt(x), LoadFlt(y))))
+				end},
+			}, function(b) b:Slow(x, y) end)
+		end)
+	end
 	for _, c in ipairs(numpairs) do
 		local tx, ty = c[1], c[2]
 		top(code, { ty, tx }, function(b)
@@ -2596,6 +2656,7 @@ return {
 	mops = mops,
 	ops = ops,
 	tops = tops,
+	evalfast = evalfast,
 	idxf = idxf,
 	broken = broken,
 	walk = walk,

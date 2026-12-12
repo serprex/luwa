@@ -1,6 +1,6 @@
 -- concat, string library calls
 local parts = {}
-for i = 1, 100000 do
+for i = 1, 800000 do
 	parts[#parts+1] = tostring(i) .. ','
 end
 local s = table.concat(parts)
