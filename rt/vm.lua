@@ -3225,7 +3225,8 @@ local function jitpieces(jm)
 				end)
 			end
 		end
-		-- the known callee's numbers the JIT fills in: 0 its jitcell id, 1 paramc, 2 paramc + localc
+		-- the known callee's numbers the JIT fills in for this call: 0 its jitcell id, then its frame's
+		-- 1 dotdotdot, 2 frame & 3 locals (see jit.knownv)
 		local function known(n)
 			f:gap{ kind = 'kcall', n }
 			f:push(i32)
@@ -3291,7 +3292,7 @@ local function jitpieces(jm)
 							f:structget(alloc.jitcell, 'code')
 							f:bronnull(generic)
 							f:store(ccode)
-							known(1)
+							known(3)
 							f:store(dlb)
 							f:load(dfn)
 							if retc == 'n' then
@@ -3305,6 +3306,7 @@ local function jitpieces(jm)
 							under()
 							pcnext(o.nextpc)
 							known(1)
+							known(3)
 							known(2)
 							f:call(frame.dsetupk)
 							f:br(have)
@@ -3814,6 +3816,8 @@ local function jitpieces(jm)
 						f:load(myat)
 						f:load(ctx.base.r)
 						f:gap{ kind = 'kcall', 1 }
+						f:push(i32)
+						f:gap{ kind = 'kcall', 3 }
 						f:push(i32)
 						f:gap{ kind = 'kcall', 2 }
 						f:push(i32)
@@ -4802,7 +4806,7 @@ local function jitpieces(jm)
 			end
 		end)
 	end
-	local deoptcall = helper(frame.deoptcall, { i32, i32, i32 })
+	local deoptcall = helper(frame.deoptcall, { i32, i32, i32, i32 })
 	local deoptloc = helper(frame.deoptloc, { i32, V })
 	local deoptend = helper(frame.deoptend, { i32 })
 	local peekn = helper(nthtmp, { i32 }, true)

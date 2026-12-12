@@ -1923,6 +1923,20 @@ local pushframe = func(i32, i32, i32, void, function(f, callty, base, retc)
 	end
 end)
 
+-- A frame's dotdotdot for fn called with argc args: where its varargs start, its paramc, when it's vararg.
+-- Else how many args it got, up to paramc, which the prelude reads to tell a missing arg from nil
+local function dotsof(f, fn, argc, paramc)
+	f:load(paramc)
+	f:load(argc)
+	f:load(fn)
+	f:structget(functy, 'isdotdotdot', false)
+	f:load(argc)
+	f:load(paramc)
+	f:gts()
+	f:bor()
+	f:select()
+end
+
 -- Finish the top frame for fn, whose args go from base to the end of the stack.
 -- Adds missing params & locals after the args
 local framefor = func(R.functy, void, function(f, fn)
@@ -1958,7 +1972,9 @@ local framefor = func(R.functy, void, function(f, fn)
 	f:add()
 	f:call(extendtmp)
 
-	fwr(f, arr, at, 'dotdotdot', function() f:load(paramc) end)
+	fwr(f, arr, at, 'dotdotdot', function()
+		dotsof(f, fn, argc, paramc)
+	end)
 	fwr(f, arr, at, 'locals', function() f:load(locals) end)
 	fwr(f, arr, at, 'frame', function()
 		f:load(locals)
@@ -2089,8 +2105,8 @@ local inlfn = func(V, i32, R.functy, function(f, v, id)
 end)
 -- Leaving inlined code makes the frames it did without: deoptcall for each one, its function & params on the stack,
 -- the frame under it carrying on at nextpc. deoptloc sets local i of the top frame.
--- deoptend sets the pc the top frame starts at
-local deoptcall = func(i32, i32, i32, void, function(f, argc, retc, nextpc)
+-- deoptend sets the pc the top frame starts at. argc is the function's paramc, nargs how many args its call had
+local deoptcall = func(i32, i32, i32, i32, void, function(f, argc, retc, nextpc, nargs)
 	setf(f, 'pc', function() f:load(nextpc) end)
 	f:i32(calltypes.norm)
 	f:call(stacklen)
@@ -2099,6 +2115,15 @@ local deoptcall = func(i32, i32, i32, void, function(f, argc, retc, nextpc)
 	f:load(retc)
 	f:call(pushframe)
 	f:call(setupframe)
+	-- inlined functions aren't vararg
+	setf(f, 'dotdotdot', function()
+		f:load(nargs)
+		f:load(argc)
+		f:load(nargs)
+		f:load(argc)
+		f:lts()
+		f:select()
+	end)
 end)
 local deoptloc = func(i32, V, void, function(f, i, v)
 	getf(f, 'base')
@@ -3268,7 +3293,9 @@ local function mkdsetup(chain, push)
 				f:i32(1)
 				f:add()
 			end)
-			fwr(f, farr, cat, 'dotdotdot', function() f:load(paramc) end)
+			fwr(f, farr, cat, 'dotdotdot', function()
+				dotsof(f, cfn, argc, paramc)
+			end)
 			fwr(f, farr, cat, 'retb', function() f:i32(-1) end)
 			fwr(f, farr, cat, 'extra', function() f:i32(0) end)
 			fwr(f, farr, cat, 'retc', function()
@@ -3300,9 +3327,10 @@ end
 local dsetup = mkdsetup(false)
 local dsetupc = mkdsetup(true)
 local dsetupp = mkdsetup(false, true)
--- dsetupk is dsetup for a call of a function the JIT knows (vm.jitpieces' dcallcore): it checked fn's jitcell & code,
--- & fn isn't vararg. paramc is fn's, & fc its params & locals
-local dsetupk = func(V, i32, i32, i32, i32, i32, i32, i32, i32, function(f, fn, retc, at, base, under, nextpc, paramc, fc)
+-- dsetupk is dsetup for a call of a function the JIT knows (vm.jitpieces' dcallcore): it checked fn's jitcell & code.
+-- dots, locs & fc are the callee's frame's dotdotdot, locals & frame for this call's argc
+local dsetupk = func(V, i32, i32, i32, i32, i32, i32, i32, i32, i32,
+	function(f, fn, retc, at, base, under, nextpc, dots, locs, fc)
 	local farr = f:locals(R.i32s)
 	local cat, dfs = f:locals(i32, 2)
 	f:load(at)
@@ -3384,11 +3412,11 @@ local dsetupk = func(V, i32, i32, i32, i32, i32, i32, i32, i32, function(f, fn, 
 		f:i32(1)
 		f:add()
 	end)
-	fwr(f, farr, cat, 'dotdotdot', function() f:load(paramc) end)
+	fwr(f, farr, cat, 'dotdotdot', function() f:load(dots) end)
 	fwr(f, farr, cat, 'retb', function() f:i32(-1) end)
 	fwr(f, farr, cat, 'extra', function() f:i32(0) end)
 	fwr(f, farr, cat, 'retc', function() f:load(retc) end)
-	fwr(f, farr, cat, 'locals', function() f:load(paramc) end)
+	fwr(f, farr, cat, 'locals', function() f:load(locs) end)
 	fwr(f, farr, cat, 'frame', function() f:load(fc) end)
 	f:load(dfs)
 end)
@@ -3581,7 +3609,9 @@ local dtail = func(V, i32, i32, i32, i32, function(f, fn, argc, at, base)
 		f:load(fn)
 		f:arrayset(vals)
 		fwr(f, farr, at, 'pc', function() f:i32(0) end)
-		fwr(f, farr, at, 'dotdotdot', function() f:load(paramc) end)
+		fwr(f, farr, at, 'dotdotdot', function()
+			dotsof(f, cfn, argc, paramc)
+		end)
 		fwr(f, farr, at, 'locals', function() f:load(paramc) end)
 		fwr(f, farr, at, 'frame', function()
 			f:load(paramc)
@@ -3596,8 +3626,9 @@ local dtail = func(V, i32, i32, i32, i32, function(f, fn, argc, at, base)
 end)
 
 -- dtailk is dtail for a function the JIT knows (vm.jitpieces' tailcore): it checked fn's jitcell & code, & that fn
--- is from load & takes at least argc params. paramc is fn's, & fc its params & locals
-local dtailk = func(V, i32, i32, i32, i32, i32, function(f, fn, at, base, paramc, fc)
+-- is from load & takes at least argc params. dots & locs are its frame's dotdotdot & locals for this call's argc,
+-- & fc its params & locals
+local dtailk = func(V, i32, i32, i32, i32, i32, i32, function(f, fn, at, base, dots, locs, fc)
 	local farr = f:locals(R.i32s)
 	f:loadg(jitfuel)
 	f:i32(1)
@@ -3644,8 +3675,8 @@ local dtailk = func(V, i32, i32, i32, i32, i32, function(f, fn, at, base, paramc
 	f:load(fn)
 	f:arrayset(vals)
 	fwr(f, farr, at, 'pc', function() f:i32(0) end)
-	fwr(f, farr, at, 'dotdotdot', function() f:load(paramc) end)
-	fwr(f, farr, at, 'locals', function() f:load(paramc) end)
+	fwr(f, farr, at, 'dotdotdot', function() f:load(dots) end)
+	fwr(f, farr, at, 'locals', function() f:load(locs) end)
 	fwr(f, farr, at, 'frame', function() f:load(fc) end)
 	fwr(f, farr, at, 'extra', function() f:i32(TAILBIT) end)
 	f:i32(1)
@@ -4589,7 +4620,9 @@ local callone = func(i32, i32, i32, i32, i32, function(f, argc, retc, nextpc, ca
 		f:i32(1)
 		f:add()
 	end)
-	fwr(f, arr, at, 'dotdotdot', function() f:load(paramc) end)
+	fwr(f, arr, at, 'dotdotdot', function()
+		dotsof(f, fn, argc, paramc)
+	end)
 	fwr(f, arr, at, 'retb', function() f:i32(-1) end)
 	fwr(f, arr, at, 'retc', function() f:load(retc) end)
 	fwr(f, arr, at, 'locals', function() f:load(locals) end)

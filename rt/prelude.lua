@@ -31,6 +31,14 @@ local co_create <const>, co_resume <const>, co_running <const> = coroutine.creat
 local math_floor <const>, math_ceil = math.floor, math.ceil
 local pkg <const> = package
 local minint <const>, maxint <const> = math.mininteger, math.maxinteger
+-- How many args the function level frames under the caller got, up to its paramc: level 1 is the function
+-- calling argsof. Only for functions that aren't vararg, see frame.dotsof. Tells a missing arg from nil without
+-- taking ..., as a vararg function costs more to call. It's slow itself, so only call it once an arg is nil
+local _frame <const> = _luwa.frame
+local argsof <const> = function(level)
+	local _, _, _, _, n = _frame(nil, level + 1)
+	return n
+end
 -- prelude functions defined below, set once they are
 local _tonumber, string_rep, string_upper, string_find, string_gsub, string_gmatch, table_concat
 local package_searchpath
@@ -148,7 +156,8 @@ local argtypename <const> = function(v, none)
 	end
 	return islight[v] and 'light userdata' or _type(v)
 end
--- argc is how many args a function got, arg n past it is "no value" rather than nil
+-- argc is how many args a function got, arg n past it is "no value" rather than nil.
+-- The check functions below take nil for argc to mean the args of the function calling them, see argsof
 local argtype <const> = function(v, n, argc)
 	return argtypename(v, n > argc)
 end
@@ -212,19 +221,19 @@ local checkint <const> = function(v, n, fname, argc)
 	if math_type(v) == 'integer' then
 		return v
 	end
-	local x = checkarg('i', v, n, fname, n > argc)
+	local x = checkarg('i', v, n, fname, v == nil and n > (argc or argsof(2)))
 	return x
 end
 -- v as a float, number strings convert, like luaL_checknumber
 local checkflt <const> = function(v, n, fname, argc)
-	return checkarg('n', v, n, fname, n > argc) + 0.0
+	return checkarg('n', v, n, fname, v == nil and n > (argc or argsof(2))) + 0.0
 end
 -- s as a string, numbers turn into strings
 local checkstr <const> = function(s, n, fname, argc)
 	if _type(s) == 'string' then
 		return s
 	end
-	local x = checkarg('s', s, n, fname, n > argc)
+	local x = checkarg('s', s, n, fname, s == nil and n > (argc or argsof(2)))
 	return x
 end
 -- Arg k of string.pack as arg letter c wants it. A number for 'n' is always a float.
@@ -553,9 +562,8 @@ local _tostring <const> = function(v)
 		end
 	end
 end
-function tostring(...)
-	local v = ...
-	if v == nil and _select('#', ...) == 0 then
+function tostring(v)
+	if v == nil and argsof(1) == 0 then
 		_error("bad argument #1 to 'tostring' (value expected)")
 	end
 	return _tostring(v)
@@ -637,10 +645,9 @@ local isnumeral <const> = function(s, i, j)
 	end
 	return i == j + 1, plain
 end
-function tonumber(...)
-	local num, base = ...
+function tonumber(num, base)
 	if base == nil then
-		if _select('#', ...) == 0 then
+		if num == nil and argsof(1) == 0 then
 			_error("bad argument #1 to 'tonumber' (value expected)")
 		end
 		if _type(num) == 'number' then
@@ -744,8 +751,8 @@ local pow2 <const> = function(n)
 	return reinterp((n + 1023) << 52)
 end
 -- x = m * 2^e, with m in [0.5, 1) or 0. 0, inf & NaN are their own m with e 0
-function math.frexp(...)
-	local x = checkflt((...), 1, 'frexp', _select('#', ...))
+function math.frexp(x)
+	x = checkflt(x, 1, 'frexp')
 	if x == 0 or x ~= x or x == 1 / 0 or x == -1 / 0 then
 		return x, 0
 	end
@@ -762,11 +769,9 @@ function math.frexp(...)
 	return reinterp((bits & ~(0x7ff << 52)) | (1022 << 52)), e - 1022 - adj
 end
 -- m * 2^e, rounded once like C's ldexp. Big steps first so the scale stays a normal float
-function math.ldexp(...)
-	local argc = _select('#', ...)
-	local m, e = ...
-	m = checkflt(m, 1, 'ldexp', argc)
-	e = checkint(e, 2, 'ldexp', argc)
+function math.ldexp(m, e)
+	m = checkflt(m, 1, 'ldexp')
+	e = checkint(e, 2, 'ldexp')
 	if e > 1023 then
 		m = m * 0x1p1023
 		e = e - 1023
@@ -838,6 +843,7 @@ local project <const> = function(ran, n)
 	end
 	return ran
 end
+-- Takes ... as it needs its exact arg count on every call, which argsof is too slow for
 function math.random(...)
 	local rv = nextrand()
 	local argc = _select('#', ...)
@@ -863,16 +869,14 @@ function math.random(...)
 	end
 	return project(rv, up - low) + low
 end
-function math.randomseed(...)
-	if _select('#', ...) == 0 then
+function math.randomseed(n1, n2)
+	if n1 == nil and argsof(1) == 0 then
 		-- mix in the current state in case the seed isn't that random
 		return setseed(makeseed(), nextrand())
 	end
-	local argc = _select('#', ...)
-	local n1, n2 = ...
-	n1 = checkint(n1, 1, 'randomseed', argc)
+	n1 = checkint(n1, 1, 'randomseed')
 	-- luaL_optinteger, nil means 0
-	n2 = n2 == nil and 0 or checkint(n2, 2, 'randomseed', argc)
+	n2 = n2 == nil and 0 or checkint(n2, 2, 'randomseed')
 	return setseed(n1, n2)
 end
 function math.ult(m, n)
@@ -883,12 +887,11 @@ function math.ult(m, n)
 	return ult(m, n)
 end
 
-function string.len(...)
-	local s = ...
+function string.len(s)
 	if _type(s) == 'string' then
 		return #s
 	end
-	return #checkstr(s, 1, 'len', _select('#', ...))
+	return #checkstr(s, 1, 'len')
 end
 -- Fallback when a string won't convert: try y's metamethod
 local smtfb <const> = function(meth, x, y)
@@ -985,12 +988,10 @@ local MAXSTR <const> = 0x3fffffe0
 
 -- byte loops are wasm builtins (rt/stdstr.lua)
 local strmap <const>, strrep <const> = _luwa.strmap, _luwa.strrep
-function string.rep(...)
-	local s, n, sep = ...
-	local argc = _select('#', ...)
-	s = checkstr(s, 1, 'rep', argc)
-	n = checkint(n, 2, 'rep', argc)
-	sep = sep == nil and '' or checkstr(sep, 3, 'rep', argc)
+function string.rep(s, n, sep)
+	s = checkstr(s, 1, 'rep')
+	n = checkint(n, 2, 'rep')
+	sep = sep == nil and '' or checkstr(sep, 3, 'rep')
 	if n <= 0 then
 		return ''
 	end
@@ -1003,25 +1004,22 @@ function string.rep(...)
 	return strrep(s, n, sep)
 end
 string_rep = string.rep
-function string.upper(...)
-	local s = ...
+function string.upper(s)
 	if _type(s) ~= 'string' then
-		s = checkstr(s, 1, 'upper', _select('#', ...))
+		s = checkstr(s, 1, 'upper')
 	end
 	return strmap(s, 0)
 end
 string_upper = string.upper
-function string.lower(...)
-	local s = ...
+function string.lower(s)
 	if _type(s) ~= 'string' then
-		s = checkstr(s, 1, 'lower', _select('#', ...))
+		s = checkstr(s, 1, 'lower')
 	end
 	return strmap(s, 1)
 end
-function string.reverse(...)
-	local s = ...
+function string.reverse(s)
 	if _type(s) ~= 'string' then
-		s = checkstr(s, 1, 'reverse', _select('#', ...))
+		s = checkstr(s, 1, 'reverse')
 	end
 	return strmap(s, 2)
 end
@@ -2053,7 +2051,7 @@ local checktab <const> = function(t, n, fname, argc, r, w, l)
 	local mt = debug_getmetatable(t)
 	if _type(mt) ~= 'table' or (r and _rawget(mt, '__index') == nil) or (w and _rawget(mt, '__newindex') == nil)
 		or (l and ty ~= 'string' and _rawget(mt, '__len') == nil) then
-		argerr(n, fname, 'table expected, got ' .. argtype(t, n, argc))
+		argerr(n, fname, 'table expected, got ' .. argtype(t, n, argc or argsof(2)))
 	end
 end
 -- #t as an integer, like luaL_len
@@ -2068,17 +2066,15 @@ local lenint <const> = function(t)
 	end
 	return n
 end
-function table.concat(...)
-	local t, sep, i, j = ...
-	local argc = _select('#', ...)
-	checktab(t, 1, 'concat', argc, true, false, true)
+function table.concat(t, sep, i, j)
+	checktab(t, 1, 'concat', nil, true, false, true)
 	local len = lenint(t)
-	sep = sep == nil and '' or checkstr(sep, 2, 'concat', argc)
-	i = i == nil and 1 or checkint(i, 3, 'concat', argc)
+	sep = sep == nil and '' or checkstr(sep, 2, 'concat')
+	i = i == nil and 1 or checkint(i, 3, 'concat')
 	if j == nil then
 		j = len
 	else
-		j = checkint(j, 4, 'concat', argc)
+		j = checkint(j, 4, 'concat')
 	end
 	if i > j then
 		return ''
@@ -2137,9 +2133,8 @@ local tinsert <const> = function(list, ...)
 		_error("wrong number of arguments to 'insert'")
 	end
 end
-function table.remove(...)
-	local list, pos = ...
-	checktab(list, 1, 'remove', _select('#', ...), true, true, true)
+function table.remove(list, pos)
+	checktab(list, 1, 'remove', nil, true, true, true)
 	local size = lenint(list)
 	if pos == nil then
 		pos = size
@@ -2158,18 +2153,16 @@ function table.remove(...)
 	list[pos] = nil
 	return ret
 end
-function table.move(...)
-	local a1, f, e, t, a2 = ...
-	local argc = _select('#', ...)
-	f = checkint(f, 2, 'move', argc)
-	e = checkint(e, 3, 'move', argc)
-	t = checkint(t, 4, 'move', argc)
+function table.move(a1, f, e, t, a2)
+	f = checkint(f, 2, 'move')
+	e = checkint(e, 3, 'move')
+	t = checkint(t, 4, 'move')
 	local same = a2 == nil
 	if same then
 		a2 = a1
 	end
-	checktab(a1, 1, 'move', argc, true, false, false)
-	checktab(a2, same and 1 or 5, 'move', argc, false, true, false)
+	checktab(a1, 1, 'move', nil, true, false, false)
+	checktab(a2, same and 1 or 5, 'move', nil, false, true, false)
 	if e >= f then
 		if not (f > 0 or e < maxint + f) then
 			argerr(3, 'move', 'too many elements to move')
@@ -2276,10 +2269,8 @@ local function auxsort(list, lt, lo, up, rnd)
 		end
 	end
 end
-function table.sort(...)
-	local list, comp = ...
-	local argc = _select('#', ...)
-	checktab(list, 1, 'sort', argc, true, true, true)
+function table.sort(list, comp)
+	checktab(list, 1, 'sort', nil, true, true, true)
 	local n = lenint(list)
 	if n > 1 then
 		if n >= 0x7fffffff then
@@ -2288,7 +2279,7 @@ function table.sort(...)
 		if comp == nil then
 			comp = lessthan
 		elseif _type(comp) ~= 'function' then
-			argerr(2, 'sort', 'function expected, got ' .. argtype(comp, 2, argc))
+			argerr(2, 'sort', 'function expected, got ' .. argtype(comp, 2, 2))
 		end
 		auxsort(list, comp, 1, n, 0)
 	end
@@ -3070,9 +3061,8 @@ function collectgarbage(opt, name, value)
 	return r
 end
 
-function pairs(...)
-	local t = ...
-	if t == nil and _select('#', ...) == 0 then
+function pairs(t)
+	if t == nil and argsof(1) == 0 then
 		_error("bad argument #1 to 'pairs' (value expected)")
 	end
 	local mt = _getmetatable(t)
@@ -3096,9 +3086,8 @@ local inext <const> = function(a, b)
 		return b, v
 	end
 end
-function ipairs(...)
-	local t = ...
-	if t == nil and _select('#', ...) == 0 then
+function ipairs(t)
+	if t == nil and argsof(1) == 0 then
 		_error("bad argument #1 to 'ipairs' (value expected)")
 	end
 	return inext, t, 0
@@ -3109,7 +3098,7 @@ end
 -- Functions without info are builtins (info false) or prelude Lua (nil). Prelude functions stand in
 -- for C functions, so errors they raise get the position of the Lua code calling them
 local rawerror <const> = _error
-local _frame <const>, fn_info <const> = _luwa.frame, _luwa.fn_info
+local fn_info <const> = _luwa.fn_info
 local string_find <const>, string_match <const> = string.find, string.match
 local CALLTY <const> = 3 -- calltypes.call in frame.lua: the frame under it hasn't started yet
 -- frame.TAILBIT: a frame's extra has it when it came from a tail call, the rest counts __call objects
