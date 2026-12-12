@@ -346,6 +346,7 @@ local function mod()
 		_data = {},
 		_tag = {},
 		_declfunc = {},
+		_declared = {},
 		_custom = {},
 		fcache = {},
 		ids = {},
@@ -1673,8 +1674,8 @@ end
 
 -- Functions used by ref.func must be declared in an elem segment
 function modmeth:declfunc(idx)
-	if not self._declfunc[idx] then
-		self._declfunc[idx] = true
+	if not self._declared[idx] then
+		self._declared[idx] = true
 		push(self._declfunc, idx)
 	end
 end

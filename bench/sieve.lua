@@ -14,5 +14,5 @@ local function sieve(n)
 	return c
 end
 local c = 0
-for r = 1, 5 do c = c + sieve(200000) end
+for r = 1, 40 do c = c + sieve(200000) end
 print(c)

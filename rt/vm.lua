@@ -25,6 +25,12 @@ local microbc = require 'microbc'
 local frame = require 'frame'
 local calltypes, getf, setf = frame.calltypes, frame.getf, frame.setf
 
+-- Rare ops' funcs, see evalops below. eval calls them through gevalops, indexed by opcode
+local evalops = {}
+local evalfty = M.functype({ i32, i32, i32, R.bytes, R.vals, R.vals, R.functy }, { i32 })
+local evalopsarr = M.array(M.refnull(evalfty), { name = 'evalops' })
+local gevalops = M.global(M.refnull(evalopsarr), true)
+
 -- Start running fn on the running coro, its args are what's on the stack.
 -- The frame is type init, so returning from fn ends eval.
 -- fn goes under the args at slot 0 like any frame's function, retb 0 marks it as main
@@ -55,6 +61,24 @@ local init = func(V, void, function(f, fnv)
 	f:load(fnv)
 	f:refcast(R.functy)
 	f:call(frame.framefor)
+	-- fill gevalops the first time
+	f:loadg(gevalops)
+	f:refisnull()
+	f:iff(function()
+		local n = 0
+		for _, op in pairs(ops) do
+			n = math.max(n, op + 1)
+		end
+		for op = 0, n - 1 do
+			if evalops[op] then
+				f:reffunc(evalops[op])
+			else
+				f:refnull(evalfty)
+			end
+		end
+		f:arraynewfixed(evalopsarr, n)
+		f:storeg(gevalops)
+	end)
 end)
 
 -- Small pieces of code that ops & helpers share
@@ -419,6 +443,7 @@ local function mkcgctx(f, L)
 		frees = { r = L.frees },
 		fn = { r = L.fn },
 		budget = { r = L.budget },
+		outpc = { r = L.outpc },
 		hooked = L.hooked,
 	}
 end
@@ -876,6 +901,16 @@ local function jittarget(node)
 	end
 	error('SetPc: the JIT needs a target read from the bytecode')
 end
+-- eval's jump to the pc in outpc. Jumps back go to the end of eval's loop, see jumpback in mkeval
+local function evaljump(f, ctx, scopes)
+	f:load(ctx.outpc.r)
+	f:load(ctx.pc.r)
+	f:ltu()
+	f:brif(ctx.jumpback)
+	f:load(ctx.outpc.r)
+	f:store(ctx.pc.r)
+	f:br(scopes.nop)
+end
 defMop('SetPc', function(mop, ctx)
 	if ctx.jit then
 		-- the JIT makes this a branch to the target op
@@ -887,44 +922,19 @@ defMop('SetPc', function(mop, ctx)
 		end)
 		return
 	end
-	local r = newreg(ctx, 'i32')
+	if ctx.outlined then
+		-- an op in its own func gives eval the pc, see evalops
+		resolve(ctx, mop[1])
+		cg(ctx, function(f, scopes)
+			f:store(ctx.pc.r)
+			f:br(scopes.nop)
+		end)
+		return
+	end
 	resolve(ctx, mop[1])
 	cg(ctx, function(f, scopes)
-		f:tee(r.r)
-		f:load(ctx.pc.r)
-		f:ltu()
-		f:iff(function()
-			-- a jump back: take the bytes jumped over from the budget, about how many ops the loop ran.
-			-- At 0 save pc & go back to the host
-			f:load(ctx.budget.r)
-			f:load(r.r)
-			f:add()
-			f:load(ctx.pc.r)
-			f:sub()
-			f:tee(ctx.budget.r)
-			f:i32(0)
-			f:les()
-			f:iff(function()
-				setf(f, 'pc', function() f:load(r.r) end)
-				f:i32(0)
-				f:ret()
-			end)
-			-- go to the JIT'd code once there is some, it can start at any op. hookeval runs none
-			if not ctx.hooked then
-				f:load(ctx.fn.r)
-				f:i32(0)
-				f:call(hotcode)
-				f:refisnull()
-				f:eqz()
-				f:iff(function()
-					setf(f, 'pc', function() f:load(r.r) end)
-					f:br(ctx.reload)
-				end)
-			end
-		end)
-		f:load(r.r)
-		f:store(ctx.pc.r)
-		f:br(scopes.nop)
+		f:store(ctx.outpc.r)
+		evaljump(f, ctx, scopes)
 	end)
 end)
 -- Arg n is the nth 4 byte arg after the opcode. pc already points past the opcode.
@@ -2276,16 +2286,25 @@ local evalbudget = M.global(i32, true)
 
 -- Rare ops get a func of their own that eval & hookeval call, so each has less code for V8 to compile.
 -- The func takes eval's locals & gives the pc to go on at, -2 when the top frame changed (eval reads it again),
--- or -1 when main returned (eval returns 1). Ops with a SetPc stay in eval, it counts down eval's budget
-local evalops = {}
-for _, name in ipairs{
+-- or -1 when main returned (eval returns 1). Ops with a short version in microbc's evalfast also get one,
+-- which runs when the short version gets to a Slow.
+local outlined = {
 	'Syscall', 'Concat', 'LoadFunc', 'ErrNNil', 'ToStr',
 	'LoadVarg', 'VargCount', 'AppendVarg', 'ReturnVarg', 'CallVarg', 'ReturnCallVarg', 'AppendCallVarg',
-} do
-	local op = assert(ops[name], name)
-	microbc.walk(microbc.ops[op], function(node)
-		assert(node.op ~= microbc.mops.SetPc, name .. ' has a SetPc, it stays in eval')
-	end)
+	'BAnd', 'BOr', 'BXor', 'Shl', 'Shr', 'BNot', 'IDiv', 'Mod', 'Pow',
+	'BType', 'BMathType', 'BRawequal', 'BRawlen', 'BRawget', 'BMathAbs', 'BMathFloor', 'BMathCeil', 'BMathSqrt',
+	'BSetmetatable',
+}
+-- fullout: ops eval only calls out to. outlinedop: those & the ops with a short version in eval
+local fullout, outlinedop = {}, {}
+for _, name in ipairs(outlined) do
+	fullout[assert(ops[name], name)] = true
+	outlinedop[ops[name]] = true
+end
+for op in pairs(microbc.evalfast) do
+	outlinedop[op] = true
+end
+for op in pairs(outlinedop) do
 	evalops[op] = func(i32, i32, i32, R.bytes, R.vals, R.vals, R.functy, i32,
 	function(f, base, locbase, pc, bc, consts, frees, fn)
 		local ctx = mkcgctx(f, {
@@ -2312,55 +2331,59 @@ for _, name in ipairs{
 	end)
 end
 
+defMop('Slow', function(mop, ctx)
+	for i=1,#mop do
+		resolve(ctx, mop[i])
+		cg(ctx, function(f)
+			f:call(tmppush)
+		end)
+	end
+	cg(ctx, function(f)
+		f:br(ctx.slow)
+	end)
+end)
+
 local function mkeval(hooked) return func(i32, i32, function(f, floor)
 	local base, locbase, pc, at = f:locals(i32, 4)
 	local bc = f:locals(R.bytes)
 	local consts, frees = f:locals(R.vals, 2)
 	local farr = f:locals(R.i32s)
 	local fn = f:locals(R.functy)
-	-- Counted down by jumps back & frame switches, see SetPc. At 0 go back to the host, so it can do other work
+	-- Counted down by jumps back & frame switches, see jumpback. At 0 go back to the host, so it can do other work
 	local budget = f:locals(i32)
+	-- the pc a SetPc or a func in evalops gave
+	local outpc = f:locals(i32)
 
 	local L = {
 		base = base, locbase = locbase, bc = bc, pc = pc, consts = consts, frees = frees, fn = fn,
-		budget = budget, hooked = hooked,
+		budget = budget, outpc = outpc, hooked = hooked,
 	}
 	local ctx = mkcgctx(f, L)
 
-	-- Ops only branch to nop, so their order doesn't matter
+	-- Ops only branch to nop, slow or jumpback, so their order doesn't matter
 	local switchparams = {}
+	-- ops whose br_table entry goes straight to slow
+	local slowops = {}
 	local oplist = {}
 	for op in pairs(microbc.ops) do
 		oplist[#oplist+1] = op
 	end
 	table.sort(oplist)
 	for _, op in ipairs(oplist) do
-		switchparams[#switchparams+1] = op
-		local out = evalops[op]
-		switchparams[#switchparams+1] = out and function(scopes)
-			f:load(base)
-			f:load(locbase)
-			f:load(pc)
-			f:load(bc)
-			f:load(consts)
-			f:load(frees)
-			f:load(fn)
-			f:call(out)
-			f:tee(pc)
-			f:i32(0)
-			f:ges()
-			f:brif(scopes.nop)
-			f:load(pc)
-			f:i32(-1)
-			f:eq()
-			retif(f, 1)
-			f:br(ctx.reload)
-		end or genOp(ctx, op)
+		if fullout[op] then
+			slowops[#slowops+1] = op
+		else
+			switchparams[#switchparams+1] = op
+			switchparams[#switchparams+1] = genOp(ctx, op, microbc.evalfast[op])
+		end
 	end
 	switchparams[#switchparams+1] = 'nop'
 	local handled = {}
 	for i=1,#switchparams,2 do
 		handled[switchparams[i]] = true
+	end
+	for _, op in ipairs(slowops) do
+		handled[op] = true
 	end
 	for name, op in pairs(ops) do
 		if not handled[op] then
@@ -2525,32 +2548,104 @@ local function mkeval(hooked) return func(i32, i32, function(f, floor)
 		end
 
 		f:loop(function(loop)
-			if hooked then
+			f:block(function(jumpback)
+				ctx.jumpback = jumpback
+				f:block(function(slow)
+					ctx.slow = slow
+					local params = { table.unpack(switchparams) }
+					params[#params+1] = { table.unpack(slowops) }
+					table.insert(params[#params], slow)
+					if hooked then
+						f:load(pc)
+						f:load(bc)
+						f:load(pc)
+						f:arrayget(bytes, false)
+						f:load(fn)
+						f:call(hookstep)
+						f:tee(hk)
+						f:i32(-2)
+						f:ne()
+						f:iff(function()
+							f:load(hk)
+							f:store(pc)
+							setf(f, 'pc', function() f:load(pc) end)
+							f:br(reload)
+						end)
+					end
+					f:switch(function(scopes)
+						-- switch bc[pc++]
+						f:load(bc)
+						f:load(pc)
+						f:arrayget(bytes, false)
+						f:load(pc)
+						addk(f, 1)
+						f:store(pc)
+					end, table.unpack(params))
+					f:br(loop)
+				end)
+				-- slow: the op's func in evalops runs it, the opcode is at pc - 1
+				f:load(base)
+				f:load(locbase)
 				f:load(pc)
 				f:load(bc)
-				f:load(pc)
-				f:arrayget(bytes, false)
+				f:load(consts)
+				f:load(frees)
 				f:load(fn)
-				f:call(hookstep)
-				f:tee(hk)
-				f:i32(-2)
-				f:ne()
+				f:loadg(gevalops)
+				f:load(bc)
+				f:load(pc)
+				addk(f, -1)
+				f:arrayget(bytes, false)
+				f:arrayget(evalopsarr)
+				f:callref(evalfty)
+				f:tee(outpc)
+				f:i32(0)
+				f:ges()
 				f:iff(function()
-					f:load(hk)
+					-- the pc to go on at, below pc for a jump back
+					f:load(outpc)
+					f:load(pc)
+					f:ltu()
+					f:brif(jumpback)
+					f:load(outpc)
 					f:store(pc)
-					setf(f, 'pc', function() f:load(pc) end)
+					f:br(loop)
+				end)
+				f:load(outpc)
+				f:i32(-1)
+				f:eq()
+				retif(f, 1)
+				f:br(reload)
+			end)
+			-- a jump back to outpc: take the bytes jumped over from the budget, about how many ops the loop ran.
+			-- At 0 save pc & go back to the host
+			f:load(budget)
+			f:load(outpc)
+			f:add()
+			f:load(pc)
+			f:sub()
+			f:tee(budget)
+			f:i32(0)
+			f:les()
+			f:iff(function()
+				setf(f, 'pc', function() f:load(outpc) end)
+				f:i32(0)
+				f:ret()
+			end)
+			-- go to the JIT'd code once there is some, it can start at any op. hookeval runs none
+			if not hooked then
+				f:load(fn)
+				f:i32(0)
+				f:call(hotcode)
+				f:refisnull()
+				f:eqz()
+				f:iff(function()
+					setf(f, 'pc', function() f:load(outpc) end)
 					f:br(reload)
 				end)
 			end
-			f:switch(function(scopes)
-				-- switch bc[pc++]
-				f:load(bc)
-				f:load(pc)
-				f:arrayget(bytes, false)
-				f:load(pc)
-				addk(f, 1)
-				f:store(pc)
-			end, table.unpack(switchparams))
+			f:load(outpc)
+			f:store(pc)
 			f:br(loop)
 		end)
 	end)
