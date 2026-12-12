@@ -183,7 +183,9 @@ local df = {
 	type = 0, -- calltypes
 	pc = 1,
 	base = 2, -- slot of param 0. The function is at base-1
-	dotdotdot = 3, -- base+dotdotdot = first vararg. They end at base+locals
+	-- base+dotdotdot = first vararg, they end at base+locals. In a function that isn't vararg: how many args
+	-- it got, up to its paramc
+	dotdotdot = 3,
 	retb = 4, -- base+retb = where return values go. 0 in the main init frame, which has no function to show
 	retc = 5, -- how many values to return, 0xffff for all of them
 	locals = 6, -- base+locals = first local
