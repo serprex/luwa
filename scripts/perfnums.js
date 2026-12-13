@@ -79,7 +79,7 @@ if (on("real")) {
 }
 
 if (on("games")) {
-	const dirs = ["private/drivers/benchgame", "private/drivers/plbvercel"];
+	const dirs = ["drivers/benchgame", "drivers/plbvercel"];
 	console.log(`## Benchmarks Game & plbvercel\n\n\`scripts/bench.js -n 3 --native -j ${jobs} ${dirs.join(" ")}\` (${date}), seconds, best of 3.\n`);
 	benchtable(["-n", "3", "--native", "-j", jobs, ...dirs], false);
 	console.log();

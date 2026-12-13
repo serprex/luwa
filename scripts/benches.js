@@ -1,4 +1,4 @@
-// The real programs in bench/private (gitignored), for realbench.js & prof.js
+// The real programs in bench/private (gitignored, fetched by scripts/setup-bench.js), for realbench.js & prof.js
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
@@ -6,7 +6,8 @@ import os from "node:os";
 
 export const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const priv = path.join(root, "bench", "private");
-const drivers = path.join(priv, "drivers");
+const drivers = path.join(root, "bench", "drivers");
+const rockdrivers = path.join(drivers, "rocks");
 
 // AWFY: name, outer iterations, inner size (rebench.conf's)
 const awfy = [
@@ -28,20 +29,21 @@ export const benches = [
 	["fennel", "fennel", x => [path.join(drivers, "fennel.lua"), 20 * x, "src/fennel/specials.fnl"]],
 	["scimark-fft", "luajit-tests/bench", x => ["scimark-fft.lua", 5000 * x]],
 	["ray", "luajit-tests/bench", x => ["ray.lua", 9, 2 * Math.round(64 * Math.sqrt(x))]],
-	// pure lua packages from luarocks, in bench/private/rocks
-	["libdeflate", "rocks/libdeflate", x => [path.join(drivers, "libdeflate.lua"), 10 * x, "tests/data/64k.txt"]],
-	["lockbox", "rocks/lockbox", x => [path.join(drivers, "lockbox.lua"), 10 * x]],
-	["bint", "rocks/bint", x => [path.join(drivers, "bint.lua"), 20 * x]],
-	["dkjson", "rocks/dkjson", x => [path.join(drivers, "dkjson.lua"), 12 * x,
-		"../lunajson/bench/decoder/data/simple.json"]],
-	["lunajson", "rocks/lunajson", x => [path.join(drivers, "lunajson.lua"), 22 * x, "bench/decoder/data/simple.json"]],
-	["messagepack", "rocks/messagepack", x => [path.join(drivers, "messagepack.lua"), 75 * x]],
-	["dumbparser", "rocks/dumbparser", x => [path.join(drivers, "dumbparser.lua"), 15 * x, "dumbParser.lua"]],
-	["luasrcdiet", "rocks/luasrcdiet", x => [path.join(drivers, "luasrcdiet.lua"), 25 * x, "samples/LuaSrcDiet.lua"]],
-	["xml2lua", "rocks/xml2lua", x => [path.join(drivers, "xml2lua.lua"), 8 * x]],
-	["etlua", "rocks/etlua", x => [path.join(drivers, "etlua.lua"), 80 * x]],
-	["serpent", "rocks/serpent", x => [path.join(drivers, "serpent.lua"), 25 * x]],
-	["vstruct", "rocks", x => [path.join(drivers, "vstruct.lua"), 40 * x]],
+	// pure lua packages from luarocks, fetched into bench/private/rocks by scripts/setup-bench.js
+	["libdeflate", "rocks/libdeflate", x => [path.join(rockdrivers, "libdeflate.lua"), 10 * x, "tests/data/64k.txt"]],
+	["lockbox", "rocks/lockbox", x => [path.join(rockdrivers, "lockbox.lua"), 10 * x]],
+	["bint", "rocks/bint", x => [path.join(rockdrivers, "bint.lua"), 20 * x]],
+	["dkjson", "rocks/dkjson", x => [path.join(rockdrivers, "dkjson.lua"), 12 * x,
+		"data/simple.json"]],
+	["lunajson", "rocks/lunajson", x => [path.join(rockdrivers, "lunajson.lua"), 22 * x,
+		"bench/decoder/data/simple.json"]],
+	["messagepack", "rocks/messagepack", x => [path.join(rockdrivers, "messagepack.lua"), 75 * x]],
+	["dumbparser", "rocks/dumbparser", x => [path.join(rockdrivers, "dumbparser.lua"), 15 * x, "dumbParser.lua"]],
+	["luasrcdiet", "rocks/luasrcdiet", x => [path.join(rockdrivers, "luasrcdiet.lua"), 25 * x, "samples/LuaSrcDiet.lua"]],
+	["xml2lua", "rocks/xml2lua", x => [path.join(rockdrivers, "xml2lua.lua"), 8 * x]],
+	["etlua", "rocks/etlua", x => [path.join(rockdrivers, "etlua.lua"), 80 * x]],
+	["serpent", "rocks/serpent", x => [path.join(rockdrivers, "serpent.lua"), 25 * x]],
+	["vstruct", "rocks", x => [path.join(rockdrivers, "vstruct.lua"), 40 * x]],
 	// building rt.wasm. bootrt runs scripts/luac.js with io.popen, which ref's WASI build doesn't have
 	["mkrt", root, () => ["rt/mkrt.lua", path.join(tmp, "rt.wasm")], ["ref"]],
 ];
