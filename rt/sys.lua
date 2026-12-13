@@ -20,6 +20,7 @@ return {
 	'_fn_set_consts',
 	'_vec_new',
 	'_lex',
+	'_tonum',
 	'rawset',
 	'next',
 	'_random',

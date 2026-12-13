@@ -116,6 +116,7 @@ local initPrelude = func(R.tbl, function(f)
 		GS._VERSION, GS[rt.Version])
 	addfun(luwa,
 		GS.lexgen, GF._lex,
+		GS.tonum, GF._tonum,
 		GS.compile, GF._compile,
 		GS.fn_new, GF._fn_new,
 		GS.fn_set_localc, GF._fn_set_localc,

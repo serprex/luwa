@@ -2002,6 +2002,7 @@ defMop('Syscall', function(mop, ctx)
 			table_unpack = { err = std.table_unpack },
 			table_insert = { err = std.table_insert },
 			_lex = std.lexgen,
+			_tonum = std.tonum,
 			_compile = std.compile,
 			_strmap = stdstr.strmap,
 			_strrep = stdstr.strrep,

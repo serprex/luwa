@@ -1581,6 +1581,21 @@ local std_lexgen = func(function(f)
 	f:call(tmppush)
 end)
 
+-- _luwa.tonum(s): what tonumber gives for string s with no base
+local std_tonum = func(function(f)
+	local _lex = require '_lex'
+	loadparam(f, 0)
+	f:refcast(R.str)
+	f:call(_lex.strnum)
+	f:iff(function()
+		f:loadg(_lex.obj)
+		f:call(tmppush)
+	end, function()
+		alloc.lnil(f)
+		f:call(tmppush)
+	end)
+end)
+
 -- _luwa.compile(src, source, short, tbcpush, tbcclose, vargunpack): the main function of src.
 -- On a compile error: false, then the error's code, line, s, e, tok, n, n2, arg & arg2 (see lparse.lua)
 local std_compile = func(function(f)
@@ -1681,4 +1696,5 @@ return {
 	vec_new = std_vec_new,
 	fn_get = std_fn_get,
 	lexgen = std_lexgen,
+	tonum = std_tonum,
 }
