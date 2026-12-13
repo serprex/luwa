@@ -35,6 +35,7 @@ local minint <const>, maxint <const> = math.mininteger, math.maxinteger
 -- calling argsof. Only for functions that aren't vararg, see frame.dotsof. Tells a missing arg from nil without
 -- taking ..., as a vararg function costs more to call. It's slow itself, so only call it once an arg is nil
 local _frame <const> = _luwa.frame
+local fmod <const> = _luwa.fmod
 local argsof <const> = function(level)
 	local _, _, _, _, n = _frame(nil, level + 1)
 	return n
@@ -79,29 +80,7 @@ function math.fmod(a, b)
 	elseif not y then
 		_error("bad argument #2 to 'fmod' (number expected, got " .. _type(b) .. ")", 2)
 	end
-	x, y = x + 0.0, y + 0.0
-	if x ~= x or y ~= y or y == 0 or x == 1 / 0 or x == -1 / 0 then
-		return 0.0 / 0.0
-	end
-	local r, d = x < 0 and -x or x, y < 0 and -y or y
-	if r < d then
-		return x
-	end
-	-- Long division in binary. Each subtraction is exact since t <= r < 2t
-	local t = d
-	while t * 2 <= r do
-		t = t * 2
-	end
-	while t >= d do
-		if r >= t then
-			r = r - t
-		end
-		t = t / 2
-	end
-	if x < 0 then
-		return -r
-	end
-	return r
+	return fmod(x * 1.0, y * 1.0)
 end
 
 
