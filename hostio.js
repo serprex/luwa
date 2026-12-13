@@ -426,8 +426,12 @@ export class HostIO {
 			}
 			case 'getenv':
 				return isnode ? process.env[h.str(a)] : null;
-			case 'clock':
-				return isnode ? process.cpuUsage().user / 1e6 : performance.now() / 1000;
+			case 'clock': {
+				// CPU time of this thread alone, as V8 compiles on other threads
+				if (!isnode) return performance.now() / 1000;
+				const u = process.threadCpuUsage ? process.threadCpuUsage() : process.cpuUsage();
+				return (u.user + u.system) / 1e6;
+			}
 			case 'time':
 				return BigInt(Math.floor(Date.now() / 1000));
 			// the local zone at time a: offset from UTC in seconds, whether it's dst, its name
