@@ -2618,7 +2618,7 @@ local function mkeval(hooked) return func(i32, i32, function(f, floor)
 				f:br(reload)
 			end)
 			-- a jump back to outpc: take the bytes jumped over from the budget, about how many ops the loop ran.
-			-- At 0 save pc & go back to the host
+			-- At 0 save pc & go back to the host, 2 when JIT'd code called eval
 			f:load(budget)
 			f:load(outpc)
 			f:add()
@@ -2629,7 +2629,10 @@ local function mkeval(hooked) return func(i32, i32, function(f, floor)
 			f:les()
 			f:iff(function()
 				setf(f, 'pc', function() f:load(outpc) end)
+				f:i32(2)
 				f:i32(0)
+				f:load(floor)
+				f:select()
 				f:ret()
 			end)
 			-- go to the JIT'd code once there is some, it can start at any op. hookeval runs none
