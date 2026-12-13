@@ -21,6 +21,7 @@ return {
 	'_vec_new',
 	'_lex',
 	'_tonum',
+	'_fmod',
 	'rawset',
 	'next',
 	'_random',
