@@ -1596,6 +1596,19 @@ local std_tonum = func(function(f)
 	end)
 end)
 
+-- _luwa.fmod(x, y): C's fmod of 2 floats
+local std_fmod = func(function(f)
+	loadparam(f, 0)
+	f:refcast(M.ref(alloc.float))
+	f:structget(alloc.float, 'val')
+	loadparam(f, 1)
+	f:refcast(M.ref(alloc.float))
+	f:structget(alloc.float, 'val')
+	f:call(require('_float').fmod)
+	f:call(alloc.newf64)
+	f:call(tmppush)
+end)
+
 -- _luwa.compile(src, source, short, tbcpush, tbcclose, vargunpack): the main function of src.
 -- On a compile error: false, then the error's code, line, s, e, tok, n, n2, arg & arg2 (see lparse.lua)
 local std_compile = func(function(f)
@@ -1697,4 +1710,5 @@ return {
 	fn_get = std_fn_get,
 	lexgen = std_lexgen,
 	tonum = std_tonum,
+	fmod = std_fmod,
 }
