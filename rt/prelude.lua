@@ -578,6 +578,7 @@ for i=10,35 do
 	digits[87+i] = i
 end
 local string_unpack <const> = string.unpack
+local tonum <const> = _luwa.tonum
 -- whitespace that tonumber skips around a number
 local spaces <const> = { [9] = true, [10] = true, [11] = true, [12] = true, [13] = true, [32] = true }
 -- First & last non space position of s, and whether there's a sign there.
@@ -597,54 +598,6 @@ local numbounds <const> = function(s)
 	end
 	return i, j, neg
 end
--- Count of digits (in base 10, or 16 if hex) starting at s[i], up to j
-local digitrun <const> = function(s, i, j, hex)
-	local n = 0
-	while i + n <= j do
-		local d = digits[string_byte(s, i + n)] -- i + n <= j, so never nil
-		if not d or d >= (hex and 16 or 10) then
-			break
-		end
-		n = n + 1
-	end
-	return n
-end
--- Whether s[i..j] is a Lua numeral, & whether it's a plain decimal integer
-local isnumeral <const> = function(s, i, j)
-	local hex = false
-	local a, b = string_byte(s, i, i + 1)
-	if i + 1 <= j and a == 48 and (b == 120 or b == 88) then -- 0x
-		hex = true
-		i = i + 2
-	end
-	local n = digitrun(s, i, j, hex)
-	i = i + n
-	local plain = not hex
-	if i <= j and string_byte(s, i) == 46 then -- '.'
-		plain = false
-		local m = digitrun(s, i + 1, j, hex)
-		i = i + 1 + m
-		n = n + m
-	end
-	if n == 0 then
-		return false
-	end
-	local e = string_byte(s, i)
-	if i <= j and (hex and (e == 112 or e == 80) or not hex and (e == 101 or e == 69)) then
-		plain = false
-		i = i + 1
-		e = string_byte(s, i)
-		if e == 43 or e == 45 then
-			i = i + 1
-		end
-		local m = digitrun(s, i, j, false)
-		if m == 0 then
-			return false
-		end
-		i = i + m
-	end
-	return i == j + 1, plain
-end
 function tonumber(num, base)
 	if base == nil then
 		if num == nil and argsof(1) == 0 then
@@ -655,31 +608,7 @@ function tonumber(num, base)
 		elseif _type(num) ~= 'string' then
 			return nil
 		end
-		local i, j, neg = numbounds(num)
-		local ok, plain = isnumeral(num, i, j)
-		if not ok then
-			return nil
-		end
-		-- the lexer gives the exact value. A valid numeral lexes as 1 number token
-		-- no string.sub yet, so copy out the numeral byte by byte
-		local digits = string_char(string_byte(num, i, j))
-		local lx, vals = _luwa.lexgen(digits)
-		local v = vals[string_unpack('<i4', lx, 2) + 1]
-		if neg then
-			-- -9223372036854775808 fits in an integer, but the lexer only saw 9223372036854775808.
-			-- Other numerals round to that float too, so check the digits past any leading 0s
-			if plain and v == 0x1p63 then
-				local k = 1
-				while string_byte(digits, k) == 48 do
-					k = k + 1
-				end
-				if string_sub(digits, k) == '9223372036854775808' then
-					return -0x7fffffffffffffff - 1
-				end
-			end
-			v = -v
-		end
-		return v
+		return tonum(num)
 	else
 		base = _assert(tointeger(base), "bad argument #2 to 'tonumber' (number expected, got string)")
 		_assert(_type(num) == 'string', "bad argument #1 to 'tonumber' (string expected, got number)")
