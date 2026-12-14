@@ -933,8 +933,9 @@ function string.reverse(s)
 end
 
 -- Lua patterns. The matcher is in wasm (rt/stdstr.lua), a port of lstrlib.c's.
--- wmatch(s, p, si, pi, anchor, lastmatch) gives start, end (just past the match) & capture count,
--- start 0 when there's no match, -code for an error. The captures of the last match stay in wasm
+-- wmatch(s, p, si, pi, anchor, lastmatch) gives start, end (just past the match), capture count & the first
+-- capture (the whole match when there are none), start 0 when there's no match, -code for an error.
+-- The captures of the last match stay in wasm
 local wmatch <const>, wcapture <const>, wcaptures <const>, wgsub <const>, wfind <const> = _luwa.match, _luwa.capture, _luwa.captures, _luwa.gsub, _luwa.find
 local matcherrs <const> = {
 	"malformed pattern (ends with '%')",
@@ -1011,37 +1012,62 @@ local strfind <const> = function(s, p, init, plain, find)
 	end
 	return s1, e, level
 end
--- string.find's long way, for what sfind doesn't do.
--- Takes 1 capture into a local: a call after other values in a return keeps every result, which isn't a
--- direct call in JIT'd code
+-- string.find's long way, for what sfind doesn't do
 local findslow <const> = function(s, p, init, plain)
 	local s1, e, level = strfind(s, p, init, plain, true)
 	if not s1 then
 		return nil
 	elseif level == 0 then
 		return s1, e - 1
-	elseif level == 1 then
-		local c = wcaptures()
-		if c == false then
-			_error('unfinished capture')
-		end
-		return s1, e - 1, c
 	end
 	return s1, e - 1, checkcaps(wcaptures())
 end
--- sfind & smatch end with nil or true when they did it, false when it takes the long way.
--- Tests of nil & truth are cheaper than comparing with false
+-- sfind, smatch & gmstep end with the capture count when there are 2 or more (1 or more for sfind),
+-- nil when there are fewer, & false when it takes the long way. They give the first 1 or 2 captures,
+-- none of them unfinished, & the rest are taken with wcapture, or past 4 with _luwa.captures.
+-- That's in functions of their own, so string.find, string.match & gmatch's iterator stay small enough
+-- for the JIT to inline them
+
+-- string.find's result for what sfind gave when it isn't 0 or 1 captures: a match with lv captures
+-- (2 or more), a the first, or with lv false the long way, where s1 & e are init & plain
+local findmore <const> = function(s, p, s1, e, a, lv)
+	if lv == false then
+		return findslow(s, p, s1, e)
+	elseif lv == 2 then
+		local b = wcapture(2, 0, 0)
+		return s1, e, a, b
+	elseif lv == 3 then
+		local b, c = wcapture(2, 0, 0), wcapture(3, 0, 0)
+		return s1, e, a, b, c
+	elseif lv == 4 then
+		local b, c, d = wcapture(2, 0, 0), wcapture(3, 0, 0), wcapture(4, 0, 0)
+		return s1, e, a, b, c, d
+	end
+	return s1, e, wcaptures()
+end
+-- The captures of a match with lv of them (3 or more), a & b the first 2.
+-- lv false is the long way for a match with an unfinished capture, which raises the error
+local morecaps <const> = function(a, b, lv)
+	if lv == 3 then
+		local c = wcapture(3, 0, 0)
+		return a, b, c
+	elseif lv == 4 then
+		local c, d = wcapture(3, 0, 0), wcapture(4, 0, 0)
+		return a, b, c, d
+	end
+	return checkcaps(wcaptures())
+end
 function string.find(s, p, init, plain)
-	local s1, e, c, two = sfind(s, p, init, plain)
-	if two then
-		return s1, e, c
-	elseif two == nil then
+	local s1, e, a, lv = sfind(s, p, init, plain)
+	if lv == nil then
 		if s1 then
 			return s1, e
 		end
 		return nil
+	elseif lv == 1 then
+		return s1, e, a
 	end
-	return findslow(s, p, init, plain)
+	return findmore(s, p, s1, e, a, lv)
 end
 string_find = string.find
 -- string.match's long way, for what smatch doesn't do.
@@ -1051,7 +1077,7 @@ local matchslow <const> = function(s, p, init)
 	if not s1 then
 		return nil
 	elseif level == 0 then
-		return (wcapture(1, s1, e))
+		return (getcapture(1, s1, e))
 	elseif level <= 2 then
 		local a, b = wcaptures()
 		if a == false then
@@ -1065,11 +1091,13 @@ local matchslow <const> = function(s, p, init)
 	return checkcaps(wcaptures())
 end
 function string.match(s, p, init)
-	local a, b, two = smatch(s, p, init)
-	if two then
-		return a, b
-	elseif two == nil then
+	local a, b, lv = smatch(s, p, init)
+	if lv == nil then
 		return a
+	elseif lv == 2 then
+		return a, b
+	elseif lv then
+		return morecaps(a, b, lv)
 	end
 	return matchslow(s, p, init)
 end
@@ -1087,16 +1115,16 @@ function string.gmatch(s, p, init)
 	-- pos is read first so it's upvalue 1, as the tests of C closures' upvalues want one there
 	return function()
 		local at = pos
-		local e, a, b, two = gmstep(s, p, at, lastmatch)
+		local e, a, b, lv = gmstep(s, p, at, lastmatch)
 		if e then
 			pos = e
 			lastmatch = e
-			if two then
-				return a, b
-			elseif two == nil then
+			if lv == nil then
 				return a
+			elseif lv == 2 then
+				return a, b
 			end
-			return checkcaps(wcaptures())
+			return morecaps(a, b, lv)
 		elseif a then
 			matcherr(a)
 		end
@@ -1134,10 +1162,14 @@ local replparts <const> = function(repl)
 	return parts, n
 end
 -- string.gsub's long way, for what wgsub doesn't do. tried is what wgsub gave on these args,
--- nil when they weren't all strings with maxn nil or an int
+-- nil when it wasn't called or they weren't all strings with maxn nil or an int
 local gsubslow <const> = function(s, p, repl, maxn, tried)
-	s = s .. ''
-	p = p .. ''
+	if _type(s) ~= 'string' then
+		s = s .. ''
+	end
+	if _type(p) ~= 'string' then
+		p = p .. ''
+	end
 	if maxn ~= nil then
 		maxn = checkint(maxn, 4, 'gsub', 4)
 	end
@@ -1173,11 +1205,14 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 	if rty == 'string' and findplain(repl, '%', 1) ~= 0 then
 		rparts, rn = replparts(repl)
 	end
-	local out, on = {}, 0
+	-- 0 for a string repl, 1 a table, 2 a function: a number, so each match doesn't compare strings
+	local kind = rty == 'string' and 0 or rty == 'table' and 1 or 2
+	-- the result's pieces, made at the first change
+	local out, on = nil, 0
 	local from, copyfrom, n, lastmatch = 1, 1, 0, 0
-	local changed = false
 	while n < maxn do
-		local s1, e, level = wmatch(s, p, from, pstart, anchor, lastmatch)
+		-- a is the first capture, or the whole match when there are none, false when a capture is unfinished
+		local s1, e, level, a = wmatch(s, p, from, pstart, anchor, lastmatch)
 		if s1 <= 0 then
 			if s1 < 0 then
 				matcherr(s1)
@@ -1185,13 +1220,15 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 			break
 		end
 		n = n + 1
-		if rty == 'string' then
+		if kind == 0 then
+			if not out then
+				out = {}
+			end
 			if copyfrom < s1 then
 				on = on + 1
 				out[on] = string_sub(s, copyfrom, s1 - 1)
 			end
 			copyfrom = e
-			changed = true
 			if rparts == nil then
 				on = on + 1
 				out[on] = repl
@@ -1215,26 +1252,41 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 				end
 			end
 		else
-			-- 0 or 1 captures without getcaptures, which is vararg
+			-- up to 4 captures without getcaptures, which is vararg
 			local v
-			if rty == 'table' then
-				v = repl[getcapture(1, s1, e)]
-			elseif level == 0 then
-				-- a local, so the call keeps 1 result & can be inlined
-				local m = string_sub(s, s1, e - 1)
-				v = repl(m)
-			elseif level == 1 then
-				local c = getcapture(1, s1, e)
-				v = repl(c)
+			if kind == 1 then
+				if a == false then
+					a = getcapture(1, s1, e)
+				end
+				v = repl[a]
+			elseif a == false then
+				_error('unfinished capture')
+			elseif level <= 1 then
+				v = repl(a)
+			elseif level == 2 then
+				local b = wcapture(2, s1, e)
+				v = repl(a, b)
+			elseif level == 3 then
+				local b, c = wcapture(2, s1, e), wcapture(3, s1, e)
+				v = repl(a, b, c)
+			elseif level == 4 then
+				local b, c, d = wcapture(2, s1, e), wcapture(3, s1, e), wcapture(4, s1, e)
+				v = repl(a, b, c, d)
 			else
 				v = repl(getcaptures(level, s1, e, true))
 			end
 			-- a false or nil v keeps the match, which stays in the text copied from copyfrom
 			if v then
-				if _type(v) == 'number' then
-					v = v .. ''
-				elseif _type(v) ~= 'string' then
-					_error('invalid replacement value (a ' .. _type(v) .. ')')
+				local vty = _type(v)
+				if vty ~= 'string' then
+					if vty == 'number' then
+						v = v .. ''
+					else
+						_error('invalid replacement value (a ' .. vty .. ')')
+					end
+				end
+				if not out then
+					out = {}
 				end
 				if copyfrom < s1 then
 					on = on + 1
@@ -1243,7 +1295,6 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 				on = on + 1
 				out[on] = v
 				copyfrom = e
-				changed = true
 			end
 		end
 		from = e
@@ -1252,7 +1303,7 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 			break
 		end
 	end
-	if not changed then
+	if not out then
 		return s, n
 	end
 	on = on + 1
@@ -1263,13 +1314,17 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 	end
 	return r, n
 end
--- wgsub gives r & n, else nil when the args aren't all strings, false or an error code
+-- wgsub gives r & n, else nil when the args aren't all strings, false or an error code.
+-- It takes only a string repl
 function string.gsub(s, p, repl, maxn)
-	local r, n = wgsub(s, p, repl, maxn)
-	if n then
-		return r, n
+	if _type(repl) == 'string' then
+		local r, n = wgsub(s, p, repl, maxn)
+		if n then
+			return r, n
+		end
+		return gsubslow(s, p, repl, maxn, r)
 	end
-	return gsubslow(s, p, repl, maxn, r)
+	return gsubslow(s, p, repl, maxn)
 end
 string_gsub = string.gsub
 
