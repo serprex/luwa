@@ -748,6 +748,11 @@ mkMop('MatchCap', {
 	arg = {'i32'},
 	out = 'obj',
 })
+-- 1 when a capture of the last match is unfinished
+mkMop('MatchUnf', {
+	stmt = true,
+	out = 'i32',
+})
 -- _luwa.capture(i, si, e) (stdstr's capturew): the capture, nil for a bad index, false when it's unfinished
 mkMop('Capture', {
 	alloc = true,
@@ -2324,6 +2329,18 @@ local function findargs(b, A, fn)
 		end},
 	}, A.bail)
 end
+-- The first n (1 or 2) captures of the last match, which has lv of them (1 or more), to fn(b, caps).
+-- Bails when any of its captures is unfinished
+local function matchcaps(b, A, lv, n, fn)
+	b:If(b:MatchUnf(), A.bail, function(b)
+		if n == 1 then
+			return fn(b, { b:MatchCap(Int(0)) })
+		end
+		b:If(Eq(lv, Int(1)), function(b) fn(b, { b:MatchCap(Int(0)) }) end, function(b)
+			fn(b, { b:MatchCap(Int(0)), b:MatchCap(Int(1)) })
+		end)
+	end)
+end
 -- The common cases of _luwa.smatch & _luwa.sfind (stdstr.lua), the same results. The rest bails to them
 builtin('_smatch', {
 	inline = { 3 },
@@ -2336,13 +2353,9 @@ builtin('_smatch', {
 				b:If(Eq(lv, Int(0)), function(b)
 					A.ret(b, { b:StrSub(s, r, Sub(b:MatchEnd(), Int(1))) })
 				end, function(b)
-					b:If(Lt(Int(2), lv), A.bail, function(b)
-						local c1 = b:MatchCap(Int(0))
-						b:If(IsNull(c1), A.bail, function(b)
-							b:If(Eq(lv, Int(1)), function(b) A.ret(b, { c1 }) end, function(b)
-								local c2 = b:MatchCap(Int(1))
-								b:If(IsNull(c2), A.bail, function(b) A.ret(b, { c1, c2, True() }) end)
-							end)
+					matchcaps(b, A, lv, 2, function(b, c)
+						b:If(Eq(lv, Int(1)), function(b) A.ret(b, { c[1] }) end, function(b)
+							A.ret(b, { c[1], c[2], b:IntObjFromInt(lv) })
 						end)
 					end)
 				end)
@@ -2363,12 +2376,9 @@ builtin('_sfind', {
 				b:If(Eq(lv, Int(0)), function(b)
 					A.ret(b, { b:IntObjFromInt(r), b:IntObjFromInt(Sub(b:MatchEnd(), Int(1))) })
 				end, function(b)
-					b:If(Eq(lv, Int(1)), function(b)
-						local c = b:MatchCap(Int(0))
-						b:If(IsNull(c), A.bail, function(b)
-							A.ret(b, { b:IntObjFromInt(r), b:IntObjFromInt(Sub(b:MatchEnd(), Int(1))), c, True() })
-						end)
-					end, A.bail)
+					matchcaps(b, A, lv, 1, function(b, c)
+						A.ret(b, { b:IntObjFromInt(r), b:IntObjFromInt(Sub(b:MatchEnd(), Int(1))), c[1], b:IntObjFromInt(lv) })
+					end)
 				end)
 			end, function(b)
 				b:If(Eq(r, Int(0)), function(b) A.ret(b, {}) end, A.bail)
@@ -2403,10 +2413,10 @@ builtin('_gsub', {
 		}, A.bail)
 	end,
 })
--- _luwa.match(s, p, si, pi, anchor, lastmatch) with ints fitting an i31 & no error
+-- _luwa.match(s, p, si, pi, anchor, lastmatch) with ints fitting an i31, no error & no unfinished capture
 builtin('_match', {
 	inline = { 6 },
-	rets = { 3 },
+	rets = { 4 },
 	body = function(b, A)
 		b:Typeck({A.arg(0), A.arg(1), A.arg(2), A.arg(3), A.arg(4), A.arg(5)}, {
 			{types.str, types.str, types.int, types.int, types.int, types.int, function(b, s, p, si, pi, anchor, last)
@@ -2415,9 +2425,20 @@ builtin('_match', {
 				local a = LoadInt31(anchor)
 				b:If(And(And(Le(Int(0), si0), Le(si0, LoadStrLen(s))), And(Le(Int(0), pi0), Le(Int(0), a))), function(b)
 					local r = b:StrMatch(s, p, si0, pi0, a, Sub(LoadInt31(last), Int(1)))
-					b:If(Le(Int(0), r), function(b)
-						A.ret(b, { b:IntObjFromInt(r), b:IntObjFromInt(b:MatchEnd()), b:IntObjFromInt(b:MatchLevel()) })
-					end, A.bail)
+					b:If(Lt(Int(0), r), function(b)
+						local lv = b:MatchLevel()
+						local res = { b:IntObjFromInt(r), b:IntObjFromInt(b:MatchEnd()), b:IntObjFromInt(lv) }
+						b:If(Eq(lv, Int(0)), function(b)
+							res[4] = b:StrSub(s, r, Sub(b:MatchEnd(), Int(1)))
+							A.ret(b, res)
+						end, function(b)
+							matchcaps(b, A, lv, 1, function(b, c)
+								A.ret(b, { res[1], res[2], res[3], c[1] })
+							end)
+						end)
+					end, function(b)
+						b:If(Eq(r, Int(0)), function(b) A.ret(b, { b:IntObjFromInt(r) }) end, A.bail)
+					end)
 				end, A.bail)
 			end},
 		}, A.bail)
@@ -2441,13 +2462,9 @@ builtin('_gmstep', {
 							b:If(Eq(lv, Int(0)), function(b)
 								A.ret(b, { e, b:StrSub(s, r, Sub(b:MatchEnd(), Int(1))) })
 							end, function(b)
-								b:If(Lt(Int(2), lv), A.bail, function(b)
-									local c1 = b:MatchCap(Int(0))
-									b:If(IsNull(c1), A.bail, function(b)
-										b:If(Eq(lv, Int(1)), function(b) A.ret(b, { e, c1 }) end, function(b)
-											local c2 = b:MatchCap(Int(1))
-											b:If(IsNull(c2), A.bail, function(b) A.ret(b, { e, c1, c2, True() }) end)
-										end)
+								matchcaps(b, A, lv, 2, function(b, c)
+									b:If(Eq(lv, Int(1)), function(b) A.ret(b, { e, c[1] }) end, function(b)
+										A.ret(b, { e, c[1], c[2], b:IntObjFromInt(lv) })
 									end)
 								end)
 							end)
