@@ -83,4 +83,5 @@ return {
 	'_sfind',
 	'_gmstep',
 	'_fmt',
+	'_gsput',
 }

@@ -724,11 +724,30 @@ mkMop('StrMatch', {
 	arg = {'str', 'str', 'i32', 'i32', 'i32', 'i32'},
 	out = 'i32',
 })
--- s with its first maxn matches of p replaced by the string repl (stdstr's gsubw): a string, else false or
+-- s with its first maxn matches of p replaced by repl, a string or table (stdstr's gsubw): a string, else false or
 -- an error code. GsubCount is then how many it replaced
 mkMop('StrGsub', {
 	alloc = true,
-	arg = {'str', 'str', 'str', 'i32'},
+	arg = {'str', 'str', 'obj', 'i32'},
+	out = 'obj',
+})
+-- For gsub with a function repl (stdstr's gbput): adds s's bytes from..from+len-1 (from 0) & then v to buf
+-- with used bytes taken. Gives buf, or a new one when it grew, else nil when it'd be too big. GsUsed is then
+-- how many bytes it uses
+mkMop('GsPut', {
+	alloc = true,
+	arg = {'str', 'i32', 'str', 'i32', 'i32', 'str'},
+	out = 'obj',
+})
+mkMop('GsUsed', {
+	stmt = true,
+	out = 'i32',
+})
+-- gsub's result from GsPut's buf with used bytes taken & s's bytes from..from+len-1 (stdstr's gbdone),
+-- nil when it'd be too big
+mkMop('GsDone', {
+	alloc = true,
+	arg = {'str', 'i32', 'str', 'i32', 'i32'},
 	out = 'obj',
 })
 mkMop('GsubCount', {
@@ -2386,29 +2405,62 @@ builtin('_sfind', {
 		end)
 	end,
 })
--- _luwa.gsub(s, p, repl, maxn) with maxn nil or fitting an i31, when it gives a string
+-- _luwa.gsub(s, p, repl, maxn) with repl a string or table, maxn nil or fitting an i31, when it gives a string
 builtin('_gsub', {
 	inline = { 4 },
 	rets = { 2 },
 	body = function(b, A)
+		local function body(b, s, p, repl)
+			local function gsub(b, m)
+				local r = b:StrGsub(s, p, repl, m)
+				b:Typeck({r}, {
+					{types.str, function(b, rs) A.ret(b, { rs, b:IntObjFromInt(b:GsubCount()) }) end},
+				}, A.bail)
+			end
+			local maxn = A.arg(3)
+			b:If(IsNull(maxn), function(b) gsub(b, Add(LoadStrLen(s), Int(1))) end, function(b)
+				b:Typeck({maxn}, {
+					{types.int, function(b, mx)
+						-- an int struct reads as -2^31 & bails
+						local m = LoadInt31(mx)
+						b:If(Le(Int(0), m), function(b) gsub(b, m) end, A.bail)
+					end},
+				}, A.bail)
+			end)
+		end
 		b:Typeck({A.arg(0), A.arg(1), A.arg(2)}, {
-			{types.str, types.str, types.str, function(b, s, p, repl)
-				local function gsub(b, m)
-					local r = b:StrGsub(s, p, repl, m)
+			{types.str, types.str, types.str, body},
+			{types.str, types.str, types.tbl, body},
+		}, A.bail)
+	end,
+})
+-- _luwa.gsput(buf, used, s, from, to, v) with v a string, or without v, when the result isn't too big.
+-- buf, s & v are strings, the ints fit an i31
+builtin('_gsput', {
+	inline = { 5, 6 },
+	rets = { 1, 2 },
+	body = function(b, A)
+		b:Typeck({A.arg(0), A.arg(1), A.arg(2), A.arg(3), A.arg(4)}, {
+			{types.str, types.int, types.str, types.int, types.int, function(b, buf, used, s, from, to)
+				-- an int struct reads as -2^31 & bails
+				local u, f0 = LoadInt31(used), Sub(LoadInt31(from), Int(1))
+				local len = Sub(Sub(LoadInt31(to), Int(1)), f0)
+				local function got(b, r, more)
 					b:Typeck({r}, {
-						{types.str, function(b, rs) A.ret(b, { rs, b:IntObjFromInt(b:GsubCount()) }) end},
-					}, A.bail)
-				end
-				local maxn = A.arg(3)
-				b:If(IsNull(maxn), function(b) gsub(b, Add(LoadStrLen(s), Int(1))) end, function(b)
-					b:Typeck({maxn}, {
-						{types.int, function(b, mx)
-							-- an int struct reads as -2^31 & bails
-							local m = LoadInt31(mx)
-							b:If(Le(Int(0), m), function(b) gsub(b, m) end, A.bail)
+						{types.str, function(b, rs)
+							A.ret(b, more and { rs, b:IntObjFromInt(b:GsUsed()) } or { rs })
 						end},
 					}, A.bail)
-				end)
+				end
+				b:If(And(Le(Int(0), u), And(Le(Int(0), f0), Le(Int(0), len))), function(b)
+					if A.argc == 5 then
+						got(b, b:GsDone(buf, u, s, f0, len))
+					else
+						b:Typeck({A.arg(5)}, {
+							{types.str, function(b, v) got(b, b:GsPut(buf, u, s, f0, len, v), true) end},
+						}, A.bail)
+					end
+				end, A.bail)
 			end},
 		}, A.bail)
 	end,

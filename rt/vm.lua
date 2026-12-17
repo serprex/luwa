@@ -1550,6 +1550,9 @@ callmop('StrFind', require('stdstr').findw)
 callmop('StrMatch', require('stdstr').matchw)
 callmop('StrGsub', require('stdstr').gsubw)
 defEmit('GsubCount', function(f) f:loadg(require('stdstr').gcount) end)
+callmop('GsPut', require('stdstr').gbput)
+callmop('GsDone', require('stdstr').gbdone)
+defEmit('GsUsed', function(f) f:loadg(require('stdstr').gbused) end)
 defEmit('MatchEnd', function(f) f:loadg(require('stdstr').mend) end)
 defEmit('MatchLevel', function(f) f:loadg(require('stdstr').mlevel) end)
 callmop('MatchCap', require('stdstr').capobj)
@@ -2026,6 +2029,7 @@ defMop('Syscall', function(mop, ctx)
 			_sfind = stdstr.sfind,
 			_gmstep = stdstr.gmstep,
 			_fmt = stdstr.fmt,
+			_gsput = stdstr.gsput,
 			_fn_get = std.fn_get,
 			_gcsync = std.gcsync,
 			_gc = std.gc,
