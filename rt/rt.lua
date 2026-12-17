@@ -139,7 +139,7 @@ addStatics('', 'float', 'integer', 'normal', 'suspended', 'running', 'dead', 'fi
 	'vec_new', 'random', 'objid', 'sub', 'reinterp', 'host', 'unpack',
 	'fn_new', 'fn_set_localc', 'fn_set_paramc', 'fn_set_isdotdotdot',
 	'fn_set_bc', 'fn_set_frees', 'fn_set_consts', 'fn_set_info', 'fn_info', 'frame', 'seterrfns', 'upvalid', 'upval', 'fdepth', 'slot',
-	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corodetach', 'coroexit', 'cororeset', 'clua', 'fn_get', 'gcsync', 'gc', 'gcfn', 'gccount', 'tblnew', 'udnew', 'hook', 'smatch', 'sfind', 'gmstep', 'fmt', '__gc')
+	'strmap', 'strrep', 'concat', 'match', 'capture', 'captures', 'fltdigits', 'fmtint', 'findplain', 'tbclist', 'gsub', 'find', 'corodetach', 'coroexit', 'cororeset', 'clua', 'fn_get', 'gcsync', 'gc', 'gcfn', 'gccount', 'tblnew', 'udnew', 'hook', 'smatch', 'sfind', 'gmstep', 'fmt', 'gsput', '__gc')
 -- builtins, then the prelude's functions. A 2nd call, as Lua's limit of 255 registers counts each arg
 addStatics({'error', 2, false, SYS'error'},
 	{'next', 2, false, SYS'next' .. RET},
@@ -232,6 +232,7 @@ addStatics({'error', 2, false, SYS'error'},
 	{'_sfind', 4, false, SYS'_sfind' .. RET},
 	{'_gmstep', 4, false, SYS'_gmstep' .. RET},
 	{'_fmt', 0, true, SYS'_fmt' .. RET},
+	{'_gsput', 6, false, SYS'_gsput' .. RET},
 	(BOOTRT or doboot)())
 
 local blobdata = M.passivedata(blob)
