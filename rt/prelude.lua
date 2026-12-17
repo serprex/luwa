@@ -1162,7 +1162,7 @@ local replparts <const> = function(repl)
 	return parts, n
 end
 -- string.gsub's long way, for what wgsub doesn't do. tried is what wgsub gave on these args,
--- nil when it wasn't called or they weren't all strings with maxn nil or an int
+-- nil when it wasn't called. repl isn't a function, gsubfn does those
 local gsubslow <const> = function(s, p, repl, maxn, tried)
 	if _type(s) ~= 'string' then
 		s = s .. ''
@@ -1178,23 +1178,22 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 		repl = repl .. ''
 		rty = 'string'
 	end
-	if rty ~= 'string' and rty ~= 'table' and rty ~= 'function' then
+	if rty ~= 'string' and rty ~= 'table' then
 		_error("bad argument #3 to 'gsub' (string/function/table expected, got " .. rty .. ")")
 	end
-	-- a string repl is done in wasm, unless it gives false
-	if rty == 'string' and (maxn == nil or math_type(maxn) == 'integer') then
-		local r = tried
-		if r == nil then
-			local n
-			r, n = wgsub(s, p, repl, maxn)
-			if n then
-				return r, n
-			end
-		end
-		if r then
-			matcherr(r)
+	-- done in wasm, unless it gives false
+	local r = tried
+	if r == nil then
+		local n
+		r, n = wgsub(s, p, repl, maxn)
+		if n then
+			return r, n
 		end
 	end
+	if r then
+		matcherr(r)
+	end
+	local istbl = rty == 'table'
 	maxn = maxn or #s + 1
 	local pstart, anchor = 1, 0
 	if string_byte(p, 1) == 94 then
@@ -1202,11 +1201,9 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 	end
 	-- a string repl with a % is split into parts once
 	local rparts, rn
-	if rty == 'string' and findplain(repl, '%', 1) ~= 0 then
+	if not istbl and findplain(repl, '%', 1) ~= 0 then
 		rparts, rn = replparts(repl)
 	end
-	-- 0 for a string repl, 1 a table, 2 a function: a number, so each match doesn't compare strings
-	local kind = rty == 'string' and 0 or rty == 'table' and 1 or 2
 	-- the result's pieces, made at the first change
 	local out, on = nil, 0
 	local from, copyfrom, n, lastmatch = 1, 1, 0, 0
@@ -1220,7 +1217,7 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 			break
 		end
 		n = n + 1
-		if kind == 0 then
+		if not istbl then
 			if not out then
 				out = {}
 			end
@@ -1252,33 +1249,14 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 				end
 			end
 		else
-			-- up to 4 captures without getcaptures, which is vararg
-			local v
-			if kind == 1 then
-				if a == false then
-					a = getcapture(1, s1, e)
-				end
-				v = repl[a]
-			elseif a == false then
-				_error('unfinished capture')
-			elseif level <= 1 then
-				v = repl(a)
-			elseif level == 2 then
-				local b = wcapture(2, s1, e)
-				v = repl(a, b)
-			elseif level == 3 then
-				local b, c = wcapture(2, s1, e), wcapture(3, s1, e)
-				v = repl(a, b, c)
-			elseif level == 4 then
-				local b, c, d = wcapture(2, s1, e), wcapture(3, s1, e), wcapture(4, s1, e)
-				v = repl(a, b, c, d)
-			else
-				v = repl(getcaptures(level, s1, e, true))
+			if a == false then
+				a = getcapture(1, s1, e)
 			end
+			local v = repl[a]
 			-- a false or nil v keeps the match, which stays in the text copied from copyfrom
 			if v then
-				local vty = _type(v)
-				if vty ~= 'string' then
+				if _type(v) ~= 'string' then
+					local vty = _type(v)
 					if vty == 'number' then
 						v = v .. ''
 					else
@@ -1314,17 +1292,96 @@ local gsubslow <const> = function(s, p, repl, maxn, tried)
 	end
 	return r, n
 end
--- wgsub gives r & n, else nil when the args aren't all strings, false or an error code.
--- It takes only a string repl
-function string.gsub(s, p, repl, maxn)
-	if _type(repl) == 'string' then
-		local r, n = wgsub(s, p, repl, maxn)
-		if n then
-			return r, n
-		end
-		return gsubslow(s, p, repl, maxn, r)
+-- string.gsub with a function repl. The result is built in wasm by gsput, in buf with used bytes taken.
+-- buf starts as '', which gsput never writes to as it has no room
+local gsput <const> = _luwa.gsput
+local gsubfn <const> = function(s, p, repl, maxn)
+	if _type(s) ~= 'string' then
+		s = s .. ''
 	end
-	return gsubslow(s, p, repl, maxn)
+	if _type(p) ~= 'string' then
+		p = p .. ''
+	end
+	if maxn == nil then
+		maxn = #s + 1
+	else
+		maxn = checkint(maxn, 4, 'gsub', 4)
+	end
+	local pstart, anchor = 1, 0
+	if string_byte(p, 1) == 94 then
+		pstart, anchor = 2, 1
+	end
+	local buf, used, changed = '', 0, false
+	local from, copyfrom, n, lastmatch = 1, 1, 0, 0
+	while n < maxn do
+		-- a is the first capture, or the whole match when there are none, false when a capture is unfinished
+		local s1, e, level, a = wmatch(s, p, from, pstart, anchor, lastmatch)
+		if s1 <= 0 then
+			if s1 < 0 then
+				matcherr(s1)
+			end
+			break
+		end
+		n = n + 1
+		-- up to 4 captures without getcaptures, which is vararg
+		local v
+		if a == false then
+			_error('unfinished capture')
+		elseif level <= 1 then
+			v = repl(a)
+		elseif level == 2 then
+			local b = wcapture(2, s1, e)
+			v = repl(a, b)
+		elseif level == 3 then
+			local b, c = wcapture(2, s1, e), wcapture(3, s1, e)
+			v = repl(a, b, c)
+		elseif level == 4 then
+			local b, c, d = wcapture(2, s1, e), wcapture(3, s1, e), wcapture(4, s1, e)
+			v = repl(a, b, c, d)
+		else
+			v = repl(getcaptures(level, s1, e, true))
+		end
+		-- a false or nil v keeps the match, which stays in the text copied from copyfrom
+		if v then
+			local nb, nu = gsput(buf, used, s, copyfrom, s1, v)
+			if nb == nil then
+				local vty = _type(v)
+				if vty ~= 'number' then
+					_error('invalid replacement value (a ' .. vty .. ')')
+				end
+				nb, nu = gsput(buf, used, s, copyfrom, s1, v .. '')
+			end
+			if not nb then
+				_error('not enough memory')
+			end
+			buf, used, copyfrom, changed = nb, nu, e, true
+		end
+		from = e
+		lastmatch = e
+		if anchor == 1 then
+			break
+		end
+	end
+	if not changed then
+		return s, n
+	end
+	local r = gsput(buf, used, s, copyfrom, #s + 1)
+	if not r then
+		_error('not enough memory')
+	end
+	return r, n
+end
+-- wgsub gives r & n, else nil when the args don't suit it, false or an error code.
+-- It takes a string or table repl
+function string.gsub(s, p, repl, maxn)
+	if _type(repl) == 'function' then
+		return gsubfn(s, p, repl, maxn)
+	end
+	local r, n = wgsub(s, p, repl, maxn)
+	if n then
+		return r, n
+	end
+	return gsubslow(s, p, repl, maxn, r)
 end
 string_gsub = string.gsub
 
