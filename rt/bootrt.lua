@@ -45,9 +45,10 @@ return function(...)
 		args[i] = "'" .. select(i, ...):gsub("'", "'\\''") .. "'"
 	end
 	require('make').dep('scripts/luac.js', 'scripts/comp.wasm', ...)
-	local h = io.popen('node scripts/luac.js ' .. table.concat(args, ' '))
+	-- $LUAC is another command that does the same, for builds without node
+	local h = io.popen((os.getenv 'LUAC' or 'node scripts/luac.js') .. ' ' .. table.concat(args, ' '))
 	local fns = load(h:read('a'))()
-	assert(h:close(), 'scripts/luac.js failed')
+	assert(h:close(), 'compiling the prelude failed')
 	for i = 1, select('#', ...) do
 		funcnums = 0
 		funcprefix = select(i, ...):gsub('^.*/(.*)%.lua$', '%1')
