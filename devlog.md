@@ -4,7 +4,7 @@ Imported from https://www.patreon.com/serprex (deactivated for inactivity).
 
 ## Day One
 
-*2017-03-21* · https://www.patreon.com/serprex/posts/day-one-8510733
+_2017-03-21_ · https://www.patreon.com/serprex/posts/day-one-8510733
 
 Yesteday I finally wrote a readme for my Befunge https://github.com/serprex/Befunge repo. It gave me some time to reflect, & based on the past few days beforehand I realized I should take a stab at trying to take my ideas on how to further optimize the WASM JIT to a more practical application: Lua
 
@@ -16,7 +16,7 @@ https://github.com/serprex/luwa  [first commit](http:// https://github.com/serp
 
 ## Day Two
 
-*2017-03-22* · https://www.patreon.com/serprex/posts/day-two-8524353
+_2017-03-22_ · https://www.patreon.com/serprex/posts/day-two-8524353
 
 https://github.com/serprex/luwa/commit/2a182e317f610c93c25c924a546aafcc6631aba2
 
@@ -24,7 +24,7 @@ Started on parser portion. Shortcut taken with not parsing numbers is biting me.
 
 ## Day Three
 
-*2017-03-23* · https://www.patreon.com/serprex/posts/day-three-8536428
+_2017-03-23_ · https://www.patreon.com/serprex/posts/day-three-8536428
 
 https://github.com/serprex/luwa/commit/ec5716857f2d0f9af9cdd0674f06a639d9249b38
 
@@ -40,7 +40,7 @@ Wish I could've gotten an AST today but covering up gaps will have to do
 
 ## Day Four, belated
 
-*2017-03-24* · https://www.patreon.com/serprex/posts/day-four-belated-8551066
+_2017-03-24_ · https://www.patreon.com/serprex/posts/day-four-belated-8551066
 
 [This AST is one messed up family tree.](https://github.com/serprex/luwa/commit/03c6c569149a7f603a75f7bc832d3635a2db2239) Have been trying to iterate ideas on how to effectively group. Concept was forming yesterday but wanted a sober mind to verify & clean up in the morning. Simplified, the idea is that
 
@@ -54,13 +54,13 @@ The bracketing shows the father grouping. Going to have to figure out how to the
 
 ## Day Six
 
-*2017-03-26* · https://www.patreon.com/serprex/posts/day-six-8570105
+_2017-03-26_ · https://www.patreon.com/serprex/posts/day-six-8570105
 
 [I came up with a better parenting structure,](https://github.com/serprex/luwa/commit/8d2fea741b261c751c43b54e706acbd53f6acc7c)[then I refactored seq2/seq3/seq4/seq5/seq6/seq7/seq8/seq9/seq10 into one function,](https://github.com/serprex/luwa/commit/ac81173cd204cc5f5fac9b0a716efe6944339b27)[then I went to mentor at HTML150,](https://twitter.com/theo_mart9/status/845765465209257986)[got to program Luwa some while there,](https://github.com/serprex/luwa/commit/3c06ee4c1b48275eca8376db2adb74dbded9b010)[then I created brainfuckwebassembly,](https://github.com/serprex/brainwebfuckassembly)[before finally getting back on task & grinding away at AST processing & AST size reduction](https://github.com/serprex/luwa/commit/e521f3958b001e075fc1d38c87d73260222596e6) \#nohangover    
 
 ## Day Seven
 
-*2017-03-27* · https://www.patreon.com/serprex/posts/day-seven-8579491
+_2017-03-27_ · https://www.patreon.com/serprex/posts/day-seven-8579491
 
 [Obligatory](https://www.youtube.com/watch?v=pyz6MnWFAIg)
 
@@ -70,13 +70,13 @@ The bracketing shows the father grouping. Going to have to figure out how to the
 
 [Tried to optimize ast.Builder memory layout](https://github.com/serprex/luwa/commit/b56bcc2938dcddbbadf837b5ff171bddaa45ba59), Chrome didn't like it, Firefox didn't seem to care. I think it had negligible impact because it the redundancy of the Lexer reference has just been shifted to the generators' state. Really want a shared closure namespace somehow.. This is probably a bad change, will need to revisit at a later point
 
-[More codegen, no more BREAK.](https://github.com/serprex/luwa/commit/a515969633787caaf83d188a782fff815791d897) Plan is that functions will get their own Assembler contexts. Then it'll be trying to match Lua evaluation order (apparently that's unspecified, but de facto..), matching scope, adding in a manner to convert identifiers into strings to unify indexing, which'll remove TABLE\_SET. Oh & wrapping my head around multiple returns..
+[More codegen, no more BREAK.](https://github.com/serprex/luwa/commit/a515969633787caaf83d188a782fff815791d897) Plan is that functions will get their own Assembler contexts. Then it'll be trying to match Lua evaluation order (apparently that's unspecified, but de facto..), matching scope, adding in a manner to convert identifiers into strings to unify indexing, which'll remove TABLE_SET. Oh & wrapping my head around multiple returns..
 
 Feels like not much progress but this is a period of having to put in the grunt work to flesh out visitors, will probably have to rewrite it after too. Haven't tested bytecode gen at all
 
 ## Day Eight
 
-*2017-03-28* · https://www.patreon.com/serprex/posts/day-eight-8593339
+_2017-03-28_ · https://www.patreon.com/serprex/posts/day-eight-8593339
 
 [Implemented for loops & genFuncname in half hour morning before work](https://github.com/serprex/luwa/commit/40a4bed16d84598a932d111c1f806d88adcd9adf), [got bc to build afterwards](https://github.com/serprex/luwa/commit/8f4b7ef64313d873fa1cd788cd383e263bd59c0f), [spent a couple hours trying to micro optimize-- at least I implemented and/or](https://github.com/serprex/luwa/commit/86a1497265d02b82f8e952ffa6731eebb38148df), [then cut to the chase & implemented a broken eval alongside function defining & tail call opcode gen](https://github.com/serprex/luwa/commit/2c1ef6be42b804144340a2e8fb79cbfeb4bc9e8a)
 
@@ -92,23 +92,23 @@ So my short term goals are: begin unit testing in node, operator precedence, con
 
 ## Day Nine
 
-*2017-03-29* · https://www.patreon.com/serprex/posts/day-nine-8605641
+_2017-03-29_ · https://www.patreon.com/serprex/posts/day-nine-8605641
 
 [I couldn't build up the courage to take on operator precedence so I just implemented simple loop optimization in brainwebfuckassembly](https://github.com/serprex/brainwebfuckassembly/commit/62b7e2a6fe8e079eab50490397a7d8f831aa0cfd)
 
-Did some reading on operator precedence. I was coming up with tree rewriting on paper, while leaning towards restructuring grammar to explicitly define precedence, but [precedence climbing](https://en.wikipedia.org/wiki/Operator-precedence_parser#Precedence_climbing_method)  just comes off as the *right way*. Meanwhile there's so much else to do. But I'd like to start by having arithmetic expressions working
+Did some reading on operator precedence. I was coming up with tree rewriting on paper, while leaning towards restructuring grammar to explicitly define precedence, but [precedence climbing](https://en.wikipedia.org/wiki/Operator-precedence_parser#Precedence_climbing_method)  just comes off as the _right way_. Meanwhile there's so much else to do. But I'd like to start by having arithmetic expressions working
 
-I didn't expect to spend so long on the brainwebfuckassembly optimization. Unfortunately I also decided to finish off some vodka so I'll blame that for why it took me a couple hours to realize the mandelbrot program was having memory access errors because of \[\<\<+\>\>-\] *needing* one to only execute the move when the current cell is nonzero *(nb I went with bounds checking rather than zero checking. Maybe a mistake if caching the load)*. Oh well, it got Chrome to go from 2.5s to 2s for Mandel, so pretty good
+I didn't expect to spend so long on the brainwebfuckassembly optimization. Unfortunately I also decided to finish off some vodka so I'll blame that for why it took me a couple hours to realize the mandelbrot program was having memory access errors because of \[\<\<+\>\>-\] _needing_ one to only execute the move when the current cell is nonzero _(nb I went with bounds checking rather than zero checking. Maybe a mistake if caching the load)_. Oh well, it got Chrome to go from 2.5s to 2s for Mandel, so pretty good
 
 ## Day Ten
 
-*2017-03-30* · https://www.patreon.com/serprex/posts/day-ten-8618790
+_2017-03-30_ · https://www.patreon.com/serprex/posts/day-ten-8618790
 
 Of course since I'm using generator combinators instead of recursive descent the pseudocode needs to be inverted into recursion as every yield needs to produce a different return. Wishing I had call/cc to invert this flow control
 
 Lots of time taken up today with chopping wood & controller head aches
 
-[So back to the inverted flow of control.](https://en.wikipedia.org/wiki/Operator-precedence_parser#Pseudo-code) It's the two assignments to rhs from calls to parse\_primary & parse\_expression\_1 which produce multiple results. I'm trying to sketch out how to reflow this on paper, whenever I go to paper I start wishing I had better hand writing, but idea is that the algorithm's idea is to somewhat delimit drops in operator precedence. So..
+[So back to the inverted flow of control.](https://en.wikipedia.org/wiki/Operator-precedence_parser#Pseudo-code) It's the two assignments to rhs from calls to parse_primary & parse_expression_1 which produce multiple results. I'm trying to sketch out how to reflow this on paper, whenever I go to paper I start wishing I had better hand writing, but idea is that the algorithm's idea is to somewhat delimit drops in operator precedence. So..
 
 3 \* 5 + 2 -\> 3 \* 5 | + 2
 
@@ -146,7 +146,7 @@ If I defer this to codegen then I'll have to work out that these invalid trees a
 
 ## Day Eleven
 
-*2017-03-31* · https://www.patreon.com/serprex/posts/day-eleven-8632947
+_2017-03-31_ · https://www.patreon.com/serprex/posts/day-eleven-8632947
 
 [Code refactoring while implementing tree rewriting which doesn't work](https://github.com/serprex/luwa/commit/ea17054439b0f6c04e678c7aee26b7de3a990855)
 
@@ -156,7 +156,7 @@ Fun line rewrite: 'let \[rson, op, lson\] = node.fathered;' on account of 3 \* 2
 
 ## Day Twelve
 
-*2017-04-01* · https://www.patreon.com/serprex/posts/day-twelve-8646752
+_2017-04-01_ · https://www.patreon.com/serprex/posts/day-twelve-8646752
 
 https://github.com/serprex/luwa/commit/e30fffbf61a9817da26de51c282c8802c09e5c33
 
@@ -168,7 +168,7 @@ woo
 
 ## Day Thirteen
 
-*2017-04-02* · https://www.patreon.com/serprex/posts/day-thirteen-8660532
+_2017-04-02_ · https://www.patreon.com/serprex/posts/day-thirteen-8660532
 
 Decided to work out multiple valued returns
 
@@ -188,15 +188,15 @@ Also ... produces multiple values
 
 Idea: multiple returns should be consumed once produced before executing more bytecode
 
-So {f()} needs to be MAKE\_TABLE, LOAD f, APPEND\_CALL 0
+So {f()} needs to be MAKE_TABLE, LOAD f, APPEND_CALL 0
 
-Similarly introduce RETURN\_CALL. Then add VARG variants APPEND\_VARG, CALL\_VARG, RETURN\_VARG, LOAD\_VARG
+Similarly introduce RETURN_CALL. Then add VARG variants APPEND_VARG, CALL_VARG, RETURN_VARG, LOAD_VARG
 
-So little point here: LOAD\_VARG needs to take a parameter as to how many values it will return. So a, b = ... produces LOAD\_VARG 2, STORE a, STORE b
+So little point here: LOAD_VARG needs to take a parameter as to how many values it will return. So a, b = ... produces LOAD_VARG 2, STORE a, STORE b
 
-The issue is that you can have f(1, f()) which means we need an opcode that pipes its multiple return into a function call. So I decided to create CALL\_CALL & friends
+The issue is that you can have f(1, f()) which means we need an opcode that pipes its multiple return into a function call. So I decided to create CALL_CALL & friends
 
-An hour later I thought about f(f(f())). CALL\_CALL\_CALL? This caused me to deeply consider allowing multiple return values to exist on the stack for a bit, introducing a LOAD\_MULTI\_SENTINEL to delimit their stack space
+An hour later I thought about f(f(f())). CALL_CALL_CALL? This caused me to deeply consider allowing multiple return values to exist on the stack for a bit, introducing a LOAD_MULTI_SENTINEL to delimit their stack space
 
 I ended up deciding I'd rather have a few variable length instructions. So now CALL & friends take a parameter which states how many chained calls they produce
 
@@ -204,7 +204,7 @@ Currently in the middle of implementing codegen for this
 
 ## Day Fourteen
 
-*2017-04-03* · https://www.patreon.com/serprex/posts/day-fourteen-8672471
+_2017-04-03_ · https://www.patreon.com/serprex/posts/day-fourteen-8672471
 
 [Pretty quickly implemented multivalue stuff before evening.](https://github.com/serprex/luwa/commit/1c04c9c7f82abe425f2e1ef8bcdef019b2e1e670)  Getting a pretty clear picture of how stack gets passed around, reviewed Lua's coroutine docs, have a clear idea how that'll work out with the current implementation. Decided to try work out something with simple for loops since they seemed simple, came across how for variables are implicitly scoped to the for loop. Going to have to get back to that since I only really thought about special casing block scope rules for repeat-until including until's expression. Of course multivalue is well coupled to functions so began getting that, got it as far as
 
@@ -232,11 +232,11 @@ nil
 
 {table}
 
-But it all makes sense now: \_ENV is block scoped to the REPL. So I really can desugar unbound variable accesses to seeking \_ENV from whichever local variable slot scoping assigns it, 'LOAD\_LOCAL envid LOAD\_STR ident LOAD\_INDEX' rather than 'LOAD\_LOCAL identid'. The only challenge is figuring out how to create implicit local declarations, but I can probably get away putting that in the top level parse function
+But it all makes sense now: \_ENV is block scoped to the REPL. So I really can desugar unbound variable accesses to seeking \_ENV from whichever local variable slot scoping assigns it, 'LOAD_LOCAL envid LOAD_STR ident LOAD_INDEX' rather than 'LOAD_LOCAL identid'. The only challenge is figuring out how to create implicit local declarations, but I can probably get away putting that in the top level parse function
 
 ## Day Fifteen
 
-*2017-04-04* · https://www.patreon.com/serprex/posts/day-fifteen-8686818
+_2017-04-04_ · https://www.patreon.com/serprex/posts/day-fifteen-8686818
 
 Sketched out how I want to implement scoping this morning. Have started working out how to translate from paper to code
 
@@ -254,7 +254,7 @@ Of course if this was all about local renaming that'd be possible to implement i
 
 local x = 1 function f1() x =  x + 1 print(x) end local x = 10 function f2() x = x + 1 print(x) end function f3() x = x + 2 print(x) end f1() f2() f1() f3() f2() f3() -\> 2, 11, 3, 13, 14, 16
 
-& the issue in codgen is that given 'local x = 2 x = x + 2 function f() x = x + 2 end' requires the earlier stuff to know that f is going to capture that variable. So originally I was thinking of gathering any locals referenced in closures into context arrays & then having those be bound together with linked lists. Then LOAD\_DEREF can take 2 args: how many scopes up, variable id. But then I figured no need to make deeply nested scopes introduce overhead, store references to each context. This also means that 'function f1(x) (function f2() x = x + 1 return function f3() return x end end)()  end' will allow f2 to be garbage collected. But then I thought about it & decided why go through all this scope counting, since this is pretty static, instead upvals should exist in isolation, so... 'function f1(b, x, y) function f1() return x end function f2() return y end if b return f1 else return f2 end' the closures of f1 & f2 will reference x & y directly, allowing that x or y be collected independently
+& the issue in codgen is that given 'local x = 2 x = x + 2 function f() x = x + 2 end' requires the earlier stuff to know that f is going to capture that variable. So originally I was thinking of gathering any locals referenced in closures into context arrays & then having those be bound together with linked lists. Then LOAD_DEREF can take 2 args: how many scopes up, variable id. But then I figured no need to make deeply nested scopes introduce overhead, store references to each context. This also means that 'function f1(x) (function f2() x = x + 1 return function f3() return x end end)()  end' will allow f2 to be garbage collected. But then I thought about it & decided why go through all this scope counting, since this is pretty static, instead upvals should exist in isolation, so... 'function f1(b, x, y) function f1() return x end function f2() return y end if b return f1 else return f2 end' the closures of f1 & f2 will reference x & y directly, allowing that x or y be collected independently
 
 So the idea I'm settling on is to trace the AST twice: once with scopeX visitors & again with genX visitors. scopeX will generate some array of scopes which genX will id their scopes as they go through to know how to index. Essentially
 
@@ -266,19 +266,19 @@ A complete history can be kept more or less losslessly by having any scope pop p
 
 That push-to-array-on-pop stuff looks wrong, might be best to push-to-array-on-push, giving f, f1, f2, f3, f4, f5. This way the order is determined by pushes, which we know are active, as opposed to pops, which occurs at the moment we no longer really care about that scope.. switched it for now
 
-I've also updated the lexer to always have \_ENV with stringId 0. When a scope reachs the end, it's going to have to get itself to generate as LOAD\_IDENT '\_ENV' LOAD\_STR real-ident LOAD\_INDEX & similarly for store. Note that LOAD\_IDENT is a pseudoop; it's LOAD\_LOCAL when the variable isn't free & LOAD\_DEREF when the variable is free. 'free variable' being a variable who's captured by a closure
+I've also updated the lexer to always have \_ENV with stringId 0. When a scope reachs the end, it's going to have to get itself to generate as LOAD_IDENT '\_ENV' LOAD_STR real-ident LOAD_INDEX & similarly for store. Note that LOAD_IDENT is a pseudoop; it's LOAD_LOCAL when the variable isn't free & LOAD_DEREF when the variable is free. 'free variable' being a variable who's captured by a closure
 
 This adds having Assembler now take a parent. In reality what I've described is handled by each Assembler doing various scope stack juggling & falling back on getting its parent to try scope stack juggle when it runs into an identifier it doesn't have scoped. Whichever parent gets it marks that variable as being free & returns some free variable id to the child. Falling back on \_ENV when the root fails to match
 
 ## Day Sixteen
 
-*2017-04-05* · https://www.patreon.com/serprex/posts/day-sixteen-8699705
+_2017-04-05_ · https://www.patreon.com/serprex/posts/day-sixteen-8699705
 
 Spent the evening drinking in the corner of a networking event
 
 ## Day Seventeen
 
-*2017-04-06* · https://www.patreon.com/serprex/posts/day-seventeen-8713964
+_2017-04-06_ · https://www.patreon.com/serprex/posts/day-seventeen-8713964
 
 [+388 -106, this is getting messy.](https://github.com/serprex/luwa/commit/e411da85997067815cc4a9b8022b16f45958f029)  I dropped the idea last night of trying to have codegen retrace the steps of the scope pass. Instead any given invocation of a variable will be tied to a specific token index, & any given token index has only one interpretation of whether it is local/global/nonlocal. Key of the concept is all in the getScope/nameScope functions, the rest is all trace logic & block scoping. Moved subfunction compilation to occur within scoping phase, tho that's commented until I get around to it. Getting busy with a work project so that'll hamper this project
 
@@ -288,7 +288,7 @@ As an aside it turns out Functiondef was a totally useless rule to have so I kil
 
 ## Day Eighteen
 
-*2017-04-07* · https://www.patreon.com/serprex/posts/day-eighteen-8726935
+_2017-04-07_ · https://www.patreon.com/serprex/posts/day-eighteen-8726935
 
 Time was short since I worked 10½ hours today, but was pleased with results. [Changes were more precise today.](https://github.com/serprex/luwa/commit/53706365559a53a949495cd43d6d706639aec0b6)  Got codegen of scoping working, then set to work getting this to run:
 
@@ -302,7 +302,7 @@ x = 6
 
 return f()
 
-This was suppose to use all the variable access methods but it actually skips out on LOAD\_LOCAL/STORE\_LOCAL. Oh well those ones are trivial. Got pretty stuck on LOAD\_INDEX's broken opcode definition (& was generating with undefined arg afterwards to boot)
+This was suppose to use all the variable access methods but it actually skips out on LOAD_LOCAL/STORE_LOCAL. Oh well those ones are trivial. Got pretty stuck on LOAD_INDEX's broken opcode definition (& was generating with undefined arg afterwards to boot)
 
 Infinite recursion was ran into with getScope, ended up splitting up logic & landing on that nice locals\[0\]\[0\] shortcut
 
@@ -314,7 +314,7 @@ Bonus elegance: no more \_G in vm. Bonus semantic check: Detect invalid use of .
 
 ## Day Nineteen
 
-*2017-04-08* · https://www.patreon.com/serprex/posts/day-nineteen-8739422
+_2017-04-08_ · https://www.patreon.com/serprex/posts/day-nineteen-8739422
 
 Since function scoping seems to be working, [it only made sense that I should start on function calling this morning.](https://github.com/serprex/luwa/commit/e2e2cb72934cbbf9cec09e37a33504d7b610eb14) Which meant getting parameters into locals/frees. Lots of diffnoise from deciding to keep the stack out of the context. Had to change run to have vm be a paramter so that vm can be changed during call for tail calls
 
@@ -322,7 +322,7 @@ Since function scoping seems to be working, [it only made sense that I should st
 
 ## Day Twenty
 
-*2017-04-08* · https://www.patreon.com/serprex/posts/day-twenty-8749215
+_2017-04-08_ · https://www.patreon.com/serprex/posts/day-twenty-8749215
 
 One of those days where I can't focus, & that'll only be more true in an hour
 
@@ -346,7 +346,7 @@ Yelling out from this pit within pits within
 
 ## Day Twenty One
 
-*2017-04-10* · https://www.patreon.com/serprex/posts/day-twenty-one-8763117
+_2017-04-10_ · https://www.patreon.com/serprex/posts/day-twenty-one-8763117
 
 Felt like making two-line commits today
 
@@ -354,7 +354,7 @@ Felt like making two-line commits today
 
 [Nitpicking readme](https://github.com/serprex/luwa/commit/508f37ab74e8a62e34479ad186dbc4e2d74c173a)
 
-[RETURN\_VARG, APPEND\_VARG, pushing for generic-for,](https://github.com/serprex/luwa/commit/351e2d14f69e7292923153c244ee20c0dd3c7dca)  turns out I was failing hard on codegen there & was getting pc to become NaN. Also found out that I'm not so sure about how to do coroutines. Not currently storing the callstack, vm isn't reentrant, will have to figure out some ABI with the return value of functions. & log/log10
+[RETURN_VARG, APPEND_VARG, pushing for generic-for,](https://github.com/serprex/luwa/commit/351e2d14f69e7292923153c244ee20c0dd3c7dca)  turns out I was failing hard on codegen there & was getting pc to become NaN. Also found out that I'm not so sure about how to do coroutines. Not currently storing the callstack, vm isn't reentrant, will have to figure out some ABI with the return value of functions. & log/log10
 
 [Remove LABEL instruction.](https://github.com/serprex/luwa/commit/81df97e1c2587e46e3243be159b85e32b092c4bf) 3 words explain so much that was going wrong there, was pretty straight forward, I procrastinated on that too long
 
@@ -364,7 +364,7 @@ Experiment: looked like [Fieldlist could be inlined](https://github.com/serprex/
 
 [Forgot to 'git add thread.js'](https://github.com/serprex/luwa/commit/fb1d767844f8155167986bedd03671c3761df61d)
 
-Played around in the REPL to figure out STORE\_METH semantics. Turns out 'function f:a() end' is equivalent to 'function f.a(self) end' so added self to always being in the lex table & implemented that sugar. Upside: [STORE\_METH is not an opcode](https://github.com/serprex/luwa/commit/cd80d395d893197f04e2821e499cd6a055a1a353)
+Played around in the REPL to figure out STORE_METH semantics. Turns out 'function f:a() end' is equivalent to 'function f.a(self) end' so added self to always being in the lex table & implemented that sugar. Upside: [STORE_METH is not an opcode](https://github.com/serprex/luwa/commit/cd80d395d893197f04e2821e499cd6a055a1a353)
 
 Back to flattening the AST, [removed Parlist & Fieldsep](https://github.com/serprex/luwa/commit/5a2dd2051fb16d332313250a8c100097cf6d322a). This required creating an of which doesn't track which variant it resolves into. Kind of neat how the syntactic distinction exists where there's no semantic difference. Guess that happens with most sugar, this is just a very primitive sugar, being able to say {1;2} instead of {1,2}
 
@@ -372,27 +372,27 @@ Back to flattening the AST, [removed Parlist & Fieldsep](https://github.com/serp
 
 ## Day Twenty Two
 
-*2017-04-11* · https://www.patreon.com/serprex/posts/day-twenty-two-8776504
+_2017-04-11_ · https://www.patreon.com/serprex/posts/day-twenty-two-8776504
 
 Got some refactoring out of the way to try move towards default modules being their own cjs modules. This made it easy to then hook up getmetatable to return {\_\_index=require("./string")} in order to let ("asdf"):len() to work out. [So now \_\_index is implemented](https://github.com/serprex/luwa/commit/a3a61f3807916e4ebb561d4559953a7edb117767)
 
-Finally decided to dig into why mandel was causing unbound growth of stack while infinitely looping. Issue was that for-loops keep their intermediate values on the stack for the duration of the loop, so break was skipping FOR2/FOR3/FOR\_NEXT popping those values off when loop was over. This required adding some depth tracking to Assembler, made POP take a parameter to keep the size constant, could still avoid generating POPs as I currently do for break-inside-while-inside-for
+Finally decided to dig into why mandel was causing unbound growth of stack while infinitely looping. Issue was that for-loops keep their intermediate values on the stack for the duration of the loop, so break was skipping FOR2/FOR3/FOR_NEXT popping those values off when loop was over. This required adding some depth tracking to Assembler, made POP take a parameter to keep the size constant, could still avoid generating POPs as I currently do for break-inside-while-inside-for
 
 Then nested calls weren't working which I flip flopped between a few different ways around these off-by-one/wrong-direction bugs, ended up coming out with it fixed, resulted in dropping parameter count of call functions, no longer have any 3-parameter instructions as a result. [Meanwhile continued on stdlib while that refactoring was going on](https://github.com/serprex/luwa/commit/4e178da6692b384a9d09699a6f778fa2ece27565) 
 
 ## Day Twenty Three
 
-*2017-04-12* · https://www.patreon.com/serprex/posts/day-twenty-three-8790398
+_2017-04-12_ · https://www.patreon.com/serprex/posts/day-twenty-three-8790398
 
 Fix typo in parsing [local function f()](https://github.com/serprex/luwa/commit/6163be89c36c2cf3b49d6f87d057a0b72583c660)
 
-Coroutines work. Decided to continue abusing javascript generators & instead of having some mechanism where functions return null on success & an array to store a callstack which stores enough information so to return tho whichever spot in the code was calling on success, I just made coroutine\_yield be implemented as '[yield](https://github.com/serprex/luwa/commit/6163be89c36c2cf3b49d6f87d057a0b72583c660#diff-5825dc4c5082751b8301bec50a02bc0dR499)' yep had to link to that commit twice. Fun bit: turns out we don't need to pass the caller in the ABI
+Coroutines work. Decided to continue abusing javascript generators & instead of having some mechanism where functions return null on success & an array to store a callstack which stores enough information so to return tho whichever spot in the code was calling on success, I just made coroutine_yield be implemented as '[yield](https://github.com/serprex/luwa/commit/6163be89c36c2cf3b49d6f87d057a0b72583c660#diff-5825dc4c5082751b8301bec50a02bc0dR499)' yep had to link to that commit twice. Fun bit: turns out we don't need to pass the caller in the ABI
 
 So whenever JS engines get around to optimizing generators this'll prove a wise choice. Until then w/e w/e, I do what I want
 
 ## Day Twenty Four
 
-*2017-04-13* · https://www.patreon.com/serprex/posts/day-twenty-four-8802596
+_2017-04-13_ · https://www.patreon.com/serprex/posts/day-twenty-four-8802596
 
 Rose at 0430. [Continued fleshing out coroutines](https://github.com/serprex/luwa/commit/536676dc82d81d410f84f0e5bb84e2bce1e149b3). Reviewing string api, reviewing patterns. [Wrote a repl](https://github.com/serprex/luwa/commit/f803d6f64d36ca28ee472d40869cc24d4f3f4c01). try-catch is because immediate readline call was causing EAGAIN. [Fixed string escapes to be decimal, not octal](https://github.com/serprex/luwa/commit/167853cccdf30c7c83332a5646cd8107fe5400cf). Noticed this misunderstanding on my part while reading about string.pack. [String.reverse](https://github.com/serprex/luwa/commit/4298dc762fc47e50213c290819bf0a1559d1727a) & ran into issues while trying to call string functions so fixed. Went after that one since it looked obvious enough, don't know how I missed it first time around. Referenced jsperf for string reverse. I reference jsperf quite a bit. Hence not using Number.isNan. [I'd been getting annoyed seeing print output always being an array](https://github.com/serprex/luwa/commit/a3dacdcd3c043a73bcdd06f70f44e2266ea1ab50)
 
@@ -406,7 +406,7 @@ Oh I get it, it's been an hour, now it all makes sense it makes sense
 
 ## Day Twenty Five
 
-*2017-04-14* · https://www.patreon.com/serprex/posts/day-twenty-five-8815549
+_2017-04-14_ · https://www.patreon.com/serprex/posts/day-twenty-five-8815549
 
 Quiet day[...](https://github.com/serprex/luwa/commit/9ca96ffc2d7ad49054d4c7c146f82ce738f5acd6)
 
@@ -414,7 +414,7 @@ Quiet day[...](https://github.com/serprex/luwa/commit/9ca96ffc2d7ad49054d4c7c146
 
 ## Day Twenty Six
 
-*2017-04-17* · https://www.patreon.com/serprex/posts/day-twenty-six-8850794
+_2017-04-17_ · https://www.patreon.com/serprex/posts/day-twenty-six-8850794
 
 Belated post. [2 microoptimizations](https://github.com/serprex/luwa/commit/a2f290370e277afb0007c4cda31d5f27064c9b49). It then struck me how to implement some minor form of tracing into WASM codegen without first having to do the hard work of implementing Lua datastuctures in terms of offsets into WebAssembly.Memory: trace in this JS interpreter, if code is entirely numerical generate WASM for that. This seems like a good prototype step
 
@@ -424,7 +424,7 @@ I was going to flesh out how to implement this today, but instead [I read Gulliv
 
 ## Day Twenty Eight
 
-*2017-04-18* · https://www.patreon.com/serprex/posts/day-twenty-eight-8865099
+_2017-04-18_ · https://www.patreon.com/serprex/posts/day-twenty-eight-8865099
 
 Counting days by twos has days happening too fast
 
@@ -464,7 +464,7 @@ Except without actually putting it into the bytecode. Somewhat tempting to break
 
 ## Day Twenty Nine
 
-*2017-04-19* · https://www.patreon.com/serprex/posts/day-twenty-nine-8877763
+_2017-04-19_ · https://www.patreon.com/serprex/posts/day-twenty-nine-8877763
 
 [I lied](https://github.com/serprex/luwa/commit/b5e15ef394fae0936f17d7db01f959b9e3b6cf9b)
 
@@ -480,7 +480,7 @@ Also thinking of unifying the code paths for func/jsfunc by creating a set of 'r
 
 ## Day Thirty Four
 
-*2017-04-24* · https://www.patreon.com/serprex/posts/day-thirty-four-9147007
+_2017-04-24_ · https://www.patreon.com/serprex/posts/day-thirty-four-9147007
 
 [Got distracted](https://www.codewars.com/users/serprex)
 
@@ -492,7 +492,7 @@ Which might be a good pick-me-up milestone-thing goal
 
 ## Day Thirty Eight
 
-*2017-04-28* · https://www.patreon.com/serprex/posts/day-thirty-eight-9414204
+_2017-04-28_ · https://www.patreon.com/serprex/posts/day-thirty-eight-9414204
 
 Busy week at work
 
@@ -502,7 +502,7 @@ Need to track labels in order to put together basic blocks. Did that this evenin
 
 Codegen right now is being written assuming ints, guards will have to come later, the loop is pretty straight forward so only having to setup tracing logic for less than a dozen opcodes
 
-LOAD\_NUM 0, STORE\_LOCAL 1, $l, LOAD\_LOCAL 1, LOAD\_NUM 1, BIN\_LT, JIF\_NOT $e, LOAD\_LOCAL 1, LOAD\_NUM 2, BIN\_ADD, STORE\_LOCAL 1, GOTO $l, $e, RETURN
+LOAD_NUM 0, STORE_LOCAL 1, $l, LOAD_LOCAL 1, LOAD_NUM 1, BIN_LT, JIF_NOT $e, LOAD_LOCAL 1, LOAD_NUM 2, BIN_ADD, STORE_LOCAL 1, GOTO $l, $e, RETURN
 
 Where RETURN can exercise jitcode-to-bytecode fallback
 
@@ -510,7 +510,7 @@ Key right now is to sit down & rework my Befunge jit logic to this. But not toda
 
 ## Day Forty
 
-*2017-05-01* · https://www.patreon.com/serprex/posts/day-forty-9626311
+_2017-05-01_ · https://www.patreon.com/serprex/posts/day-forty-9626311
 
 Time to pivot. I wrote up a [jit.js](https://github.com/serprex/luwa/commit/d162094acf6d65f854c6c4f561a06899254fe507) which starts on trying to generate a non zero amount of wasm which is massively incomplete & incorrect. I've also started on a meta language to write the wasm runtime in. I'm realizing how much I need to shed the javascript ties. I've talked before about writing the objects to be implemented in terms of a pointer into a Memory blob. I could try to gradually transition like that.. or I could start anew
 
@@ -520,17 +520,17 @@ So next step is replacing ast.js/bc.js with a wasm implementation. I'm consideri
 
 ## Day Forty Two
 
-*2017-05-04* · https://www.patreon.com/serprex/posts/day-forty-two-10183020
+_2017-05-04_ · https://www.patreon.com/serprex/posts/day-forty-two-10183020
 
  Since I'm jacking out for the next four days I decided to post about this wip wasm work which is currently at the level of [electric doodles](https://github.com/serprex/luwa/commit/b5c244728cb7898c9a9020abfe2a7c9f8742dfba)
 
-I have a sketched mod of mkcjs in *scripts/mkwasm.js* whose purpose is to compile whatever dialect I settle on for writing wasm into an actual wasm module. Going to need to come up with exporting to a javascript require-js which'll be the entry point
+I have a sketched mod of mkcjs in _scripts/mkwasm.js_ whose purpose is to compile whatever dialect I settle on for writing wasm into an actual wasm module. Going to need to come up with exporting to a javascript require-js which'll be the entry point
 
-Of course before I write an assembler I'll be needing to settle on wasm. So *rt/* is acting as a directory for writing up the runtime. Currently trying to poke at how to implement tables as a basic hash table in raw wasm seems like a good starting problem (also I've never written my own hashtable before so time to get wet), but that's quite unrelated to the deliverable of getting the parser implemented in wasm. On that end there's alloc.wasm which is going to act as interface to grow\_memory for managing the heap. I'm intending to go with reference counting over implementing a gc for now since there's the [GC feature proposal](https://github.com/WebAssembly/design/blob/master/GC.md) which I figure I should wait on
+Of course before I write an assembler I'll be needing to settle on wasm. So _rt/_ is acting as a directory for writing up the runtime. Currently trying to poke at how to implement tables as a basic hash table in raw wasm seems like a good starting problem (also I've never written my own hashtable before so time to get wet), but that's quite unrelated to the deliverable of getting the parser implemented in wasm. On that end there's alloc.wasm which is going to act as interface to grow_memory for managing the heap. I'm intending to go with reference counting over implementing a gc for now since there's the [GC feature proposal](https://github.com/WebAssembly/design/blob/master/GC.md) which I figure I should wait on
 
 ## Day Forty Seven
 
-*2017-05-09* · https://www.patreon.com/serprex/posts/day-forty-seven-10746509
+_2017-05-09_ · https://www.patreon.com/serprex/posts/day-forty-seven-10746509
 
 [Still in this wip mess](https://github.com/serprex/luwa/commit/af976584385d4a45591a6a9372a8e3639abbe67d)
 
@@ -538,19 +538,19 @@ Copied out ops, included some aliases, going to need to encode type signature of
 
 ## Day Forty Eight
 
-*2017-05-10* · https://www.patreon.com/serprex/posts/day-forty-eight-11023180
+_2017-05-10_ · https://www.patreon.com/serprex/posts/day-forty-eight-11023180
 
 Considered conceding to wast à la [wasm-games-by-hand](https://github.com/abagames/wasm-game-by-hand/blob/master/src/game.wat), considered rewriting everything to follow a lexer/parser/compiler chain similar to luwa's JS implementation, but kept too, futher deferring name-to-number binding, focusing on [generating what bytecode I can](https://github.com/serprex/luwa/commit/0da0419a47e84678b815e4c5313c4e4767d92b74) in order to get an idea of how I'm going to generate the module as a whole
 
 ## Day Forty Nine
 
-*2017-05-11* · https://www.patreon.com/serprex/posts/day-forty-nine-11124503
+_2017-05-11_ · https://www.patreon.com/serprex/posts/day-forty-nine-11124503
 
 Been tossing around the idea of implementing this wasm assembler stuff as a guile script, try tap into that for macros, was pretty lost, decided I'd rather port to that than pivot, deal with the hard things with what I've got, so kept on there, going between implementing specific handlers & wanting to implement a similar parser combinator method of parsing lines. It'd be implemented in such a way that the lexer is just line.split(/\\s+/) with tokens being strings. Going to let this series of hacks continue while I think of how I'll rewrite it after. Kind of nice being able to know that a rewrite will happen, too use to 'rewrite it after' being 'it'll never get rewritten', thus forcing 'rewrite it now, before it's too late' development
 
 ## Day Fifty
 
-*2017-05-12* · https://www.patreon.com/serprex/posts/day-fifty-11138380
+_2017-05-12_ · https://www.patreon.com/serprex/posts/day-fifty-11138380
 
 [Getting there](https://github.com/serprex/luwa/commit/0f875a8ee80dae8fae4b049e84bfb49a4e2fdfaa). [Made a commit before getting compilation working in fear that I'd overwrite some key file by accident](https://github.com/serprex/luwa/commit/4d447f85e42ce18a1cb3a9d9f3a7ff0d8dae3251). Been in a hazy state for programming as of late, thinking through insurance processing, the solutions are going through me as a piling on of code that'll hopefully spit out the right answer, rather than mapping it to a graph of data flow, modular, pieces small enough to roll around with the tip of my index finger, only to drop them back into the soupy mess of text which they've been encoded within
 
@@ -560,29 +560,29 @@ Somewhat tempted to clean up std.wawa to have it compile properly, falling back 
 
 ## Day Fifty One
 
-*2017-05-13* · https://www.patreon.com/serprex/posts/day-fifty-one-11155675
+_2017-05-13_ · https://www.patreon.com/serprex/posts/day-fifty-one-11155675
 
 [Got it to the WASM validator's door](https://github.com/serprex/luwa/commit/389c86a8ba023a6a75a4e1e9cb98ee439ebdf50c). Noticed tests were failing by the little red exs in commits, [so fixed](https://github.com/serprex/luwa/commit/a6fe261bdbfc07761ec7fc0bb4abae693e1b92d9). Afterwards I got back to trying to [simultaenously get further with valid wasm whilst shoving even more invalid wasm in](https://github.com/serprex/luwa/commit/935479e81f7f4dc0dc2149c5283e804131a67d96)
 
 ## Day Fifty Two
 
-*2017-05-14* · https://www.patreon.com/serprex/posts/day-fifty-two-11172641
+_2017-05-14_ · https://www.patreon.com/serprex/posts/day-fifty-two-11172641
 
 [Thought out how to do immediate encoding](https://github.com/serprex/luwa/commit/23ffdc5d7d7f64c42c5212cb29be5dbe3d643e4f)
 
 ## Day Fifty Three
 
-*2017-05-15* · https://www.patreon.com/serprex/posts/day-fifty-three-11202310
+_2017-05-15_ · https://www.patreon.com/serprex/posts/day-fifty-three-11202310
 
 Got [std.wawa to validate](https://github.com/serprex/luwa/commit/ae7d5056f0ba7f483bc75fcccfdd40225ea96a6c). Then the [whole bundle](https://github.com/serprex/luwa/commit/26a4cf3eebb9b31ccea8334f80c6a33789770483). Turned attention to [hashtable building blocks](https://github.com/serprex/luwa/commit/0e05ec4bfecd566e0a4d674f95c1d6d4319fab2a)
 
 I've never had to really consider how to create a manageable assembly application. Especially with some of the decisions I'm making where I'll have to learn how to refactor this kind of thing. Probably'll be a lot easier once I convert over to making guile be the macro assembler
 
-I didn't know the ABI of grow\_memory at all. Going to want to rework malloc to batch the grow\_memory request to a single execution
+I didn't know the ABI of grow_memory at all. Going to want to rework malloc to batch the grow_memory request to a single execution
 
 ## Day Fifty Four
 
-*2017-05-16* · https://www.patreon.com/serprex/posts/day-fifty-four-11219823
+_2017-05-16_ · https://www.patreon.com/serprex/posts/day-fifty-four-11219823
 
 Doing something really helps understand it. I've always been a little confused by linear probing & it's ilk, but now it's all so clear. Because I wrote [tabget](https://github.com/serprex/luwa/commit/d44c240f6376a93ee88c759346fbae67339e40d9). Well, I'm still a bit confused: If I insert A into 3, then probesert B into 4, then delete A, now B is unreachable.. I guess that's what tombstones are all about
 
@@ -592,13 +592,13 @@ Bug: tabget doesn't wrap around, instead returning nil if it reaches the end. Wi
 
 ## Day Fifty Five
 
-*2017-05-17* · https://www.patreon.com/serprex/posts/day-fifty-five-11233549
+_2017-05-17_ · https://www.patreon.com/serprex/posts/day-fifty-five-11233549
 
 In a haze of hashtables 101, [working out tabset](https://github.com/serprex/luwa/commit/91bda8ca9dd2c5feb71b4266977a09c63fea2732) , which happens to be tabdel since I'm implementing Lua's semantics in the primitives, need to sketch out the refcounting story, will look into breaking up tabset tomorrow so that I can reuse the logic for when the backing array is not inside the struct. Or maybe I should setup the loop that struct's length is set to 0, proceed to call tabset while iterating old backing array, which is no longer referenced by struct.. yeah that seems about right
 
 ## Day Fifty Six
 
-*2017-05-18* · https://www.patreon.com/serprex/posts/day-fifty-six-11248042
+_2017-05-18_ · https://www.patreon.com/serprex/posts/day-fifty-six-11248042
 
 [Going to have to get around to testing this stuff eventually](https://github.com/serprex/luwa/commit/3c907f9bff1cfc756084f5f3a2637c4edb9ad070). mktable giving a good example of code that yearns to be macrocompressed
 
@@ -608,7 +608,7 @@ Should probably create a datastructure for resizable arrays. Mostly ticking off 
 
 ## Day Fifty Seven
 
-*2017-05-20* · https://www.patreon.com/serprex/posts/day-fifty-seven-11285809
+_2017-05-20_ · https://www.patreon.com/serprex/posts/day-fifty-seven-11285809
 
 Get it [validating again](https://github.com/serprex/luwa/commit/9fdcb06de170f611b1d49d0eef6655e4c9f250f8). Then get it [working](https://github.com/serprex/luwa/commit/664a0f23c433cb127f1ffde16ec900b24a53cfea). Have been able to test that t=mktable();\[tabget(t,5),tabset(t,5,5),tabget(t,5)\] == \[0, undefined, 5\], where 0 is nil & 5 is false
 
@@ -618,7 +618,7 @@ Bonus: [fix up malloc](https://github.com/serprex/luwa/commit/32b831ecf42a774021
 
 ## Day Fifty Eight
 
-*2017-05-22* · https://www.patreon.com/serprex/posts/day-fifty-eight-11299990
+_2017-05-22_ · https://www.patreon.com/serprex/posts/day-fifty-eight-11299990
 
 I spent over an hour stuck because I didn't realize br 0 in a loop doesn't break out of the loop. Anyways I've decided to go with [the heap being 100% GC'd](https://github.com/serprex/luwa/commit/84d3cd2461e1bc64b014448418858074d322a879). To start I've settled on making every allocation typed, this includes the internal buffers of tables. This'll apply to the callstack too. There's an oroot global now I haven't gotten to: it'll be a vec of roots. The GC will be compacting. Right now I'm thinking 2-state mark-and-sweep Lisp2 because I understand how to implement it off reading the description
 
@@ -628,35 +628,35 @@ Had to jiggle with table code since I'm no longer storing capacity inside the ta
 
 ## Day Fifty Nine
 
-*2017-05-23* · https://www.patreon.com/serprex/posts/day-fifty-nine-11313088
+_2017-05-23_ · https://www.patreon.com/serprex/posts/day-fifty-nine-11313088
 
 [My first GC](https://github.com/serprex/luwa/commit/84a4c9ae439f1a41bfd7b6b7463b2f29a2fb0513). Will leave testing it for later. String's hash is some rotate/xor numbers I pulled out of my ass, code includes padding the end of a string's allocation with nuls in order to not have to bounds check. Unfortunately that's wrong since looking at it now I forgot about the 13 byte header. Will fix it up after posting this to have specialized code for first 3 bytes
 
-*edit: **[done](https://github.com/serprex/luwa/commit/66b89100e7b6d870b904c5e2aa77afe44ea83f6e)*
+_edit: \*\*[done](https://github.com/serprex/luwa/commit/66b89100e7b6d870b904c5e2aa77afe44ea83f6e)_
 
 ## Day Sixty
 
-*2017-05-24* · https://www.patreon.com/serprex/posts/day-sixty-11335964
+_2017-05-24_ · https://www.patreon.com/serprex/posts/day-sixty-11335964
 
 Writing this with connection issues
 
-Decided to finally experiment with breaking-to-end-of-function, found that it can act as another form of if, opens up potential with br\_table & br\_if, also means I should prune trailing rets in my code. Then was having an issue with loop fallthru. All this time I've avoided this behavior. Probably worked around it in debugging sessions. Documentation on webassembly.org was pretty sparse, clearest mentioning I could find was [this blog post](https://binji.github.io/2017/03/05/webassembly-type-checking.html). Some hinting with a '[remove bottom label](https://reviews.llvm.org/D25118) ' commit to llvm. I had previously ran into this when an attempt to break from a label acted as a continue, at the time I thought that meant br/br\_if/br\_table all jumped before the previous end, hence fallthru for blocks, continue for loops. Brings me back to finally learning in college that continue evaluates the condition when I had a do-while(0) with a continue to act as a reloop. Thought it was a Java idiosyncrasy at first. Anyways I got out of bed realizing [an error](https://github.com/serprex/luwa/commit/429427f7e8d49cb2dd8a3294e85151df3c69963b) last night, had to fix it then because either I'd have trouble sleeping or I'd forget by today. Then back to [constant fixes](https://github.com/serprex/luwa/commit/1774df1f6679f6f8e86ce6455027df504a66a66c) before getting to next on the list: [gc integration](https://github.com/serprex/luwa/commit/cf0cfd7ea3ca4cc494fe4162e1210bff8b48ee71). Which then leads to this whole paragraph's start where I got into deeper debugging, thinking of making a test script in index.html, kind of waiting on node 8 to release with wasm1, found out the Firefox I'm using now exposes wasm debugger, was neat seeing it shows local values, still neither Chrome nor Firefox showing stack slots tho
+Decided to finally experiment with breaking-to-end-of-function, found that it can act as another form of if, opens up potential with br_table & br_if, also means I should prune trailing rets in my code. Then was having an issue with loop fallthru. All this time I've avoided this behavior. Probably worked around it in debugging sessions. Documentation on webassembly.org was pretty sparse, clearest mentioning I could find was [this blog post](https://binji.github.io/2017/03/05/webassembly-type-checking.html). Some hinting with a '[remove bottom label](https://reviews.llvm.org/D25118) ' commit to llvm. I had previously ran into this when an attempt to break from a label acted as a continue, at the time I thought that meant br/br_if/br_table all jumped before the previous end, hence fallthru for blocks, continue for loops. Brings me back to finally learning in college that continue evaluates the condition when I had a do-while(0) with a continue to act as a reloop. Thought it was a Java idiosyncrasy at first. Anyways I got out of bed realizing [an error](https://github.com/serprex/luwa/commit/429427f7e8d49cb2dd8a3294e85151df3c69963b) last night, had to fix it then because either I'd have trouble sleeping or I'd forget by today. Then back to [constant fixes](https://github.com/serprex/luwa/commit/1774df1f6679f6f8e86ce6455027df504a66a66c) before getting to next on the list: [gc integration](https://github.com/serprex/luwa/commit/cf0cfd7ea3ca4cc494fe4162e1210bff8b48ee71). Which then leads to this whole paragraph's start where I got into deeper debugging, thinking of making a test script in index.html, kind of waiting on node 8 to release with wasm1, found out the Firefox I'm using now exposes wasm debugger, was neat seeing it shows local values, still neither Chrome nor Firefox showing stack slots tho
 
 ## Day Sixty Four
 
-*2017-05-28* · https://www.patreon.com/serprex/posts/day-sixty-four-11404965
+_2017-05-28_ · https://www.patreon.com/serprex/posts/day-sixty-four-11404965
 
 [I feel like I should be writing a lex generator](https://github.com/serprex/luwa/commit/7a889697db67cf933dded4ca6cc0d55fae874228). But hand writing it is helping place me in a first person perspective of dealing with all pointers in local variables being invalidated by any allocations. So coming up with a stack to track objects. Will probably eventually involve into the callstack, but callstack has to be somewhat flexible given coroutines
 
 ## Day Sixty Five
 
-*2017-05-29* · https://www.patreon.com/serprex/posts/day-sixty-five-11424007
+_2017-05-29_ · https://www.patreon.com/serprex/posts/day-sixty-five-11424007
 
 [Two character operators](https://github.com/serprex/luwa/commit/9069e3f18a2cc6dea2252db8cde11413b9b2ce6b). [In two parts](https://github.com/serprex/luwa/commit/1fb0ff75f24386e2263889fa702bbcde9bcb2631)
 
 ## Day Sixty Six
 
-*2017-05-30* · https://www.patreon.com/serprex/posts/day-sixty-six-11449547
+_2017-05-30_ · https://www.patreon.com/serprex/posts/day-sixty-six-11449547
 
 [Cleaned up 94 deep blocks with named scopes,](https://github.com/serprex/luwa/commit/7ad4b9379249f33191791a4efcec7d76e452d1d8) helping to make managing depth straight forward. Also makes it clear that the only things the lexer really needs now are identifiers, strings, numbers, comments
 
@@ -664,19 +664,19 @@ Mostly distracted this evening running Act III with a javazon
 
 ## Day Sixty Seven
 
-*2017-05-31* · https://www.patreon.com/serprex/posts/day-sixty-seven-11472785
+_2017-05-31_ · https://www.patreon.com/serprex/posts/day-sixty-seven-11472785
 
 Decided to start with the easiest of the remaining lexemes, [comments](https://github.com/serprex/luwa/commit/f6a75f69d60567edf6aa133a071a6cac49c2f8f2). Spotted a bug with the js lexer's handing of -- at the end of a line. Didn't finish the logic as I still need to add the scan for multiline comments. Kinda sublime that multiline comments are also used for subline comments
 
 ## Day Sixty Eight
 
-*2017-06-01* · https://www.patreon.com/serprex/posts/day-sixty-eight-11500154
+_2017-06-01_ · https://www.patreon.com/serprex/posts/day-sixty-eight-11500154
 
 Lex [dots](https://github.com/serprex/luwa/commit/bdaeca0678c226e2e22f67c60d50215e858ce9b4) & [comments](https://github.com/serprex/luwa/commit/bddb2838982013f85870d93f3b40f72239486675). Figuring on waiting for nodejs 8 to hit extra, should be able to then write up some CI to demonstrate how broken all this code is
 
 In the meantime I'll navel gaze about WebAssembly & integrated GC
 
-So effective GC should be precise. Feel like each object should be it's own miniheap. Or object we'll say. 'allocate X Y' returns an object of size X with Y object references. Default them to some 'null' value. One can then use obj.i32.load or obj.i32.store or obj.i32.load8\_u or etc which would take an additional 'object' off the stack & execute those instructions on the memory segment of it. Include an obj.load & obj.store to read the nth object. Include a load.nullobj instruction
+So effective GC should be precise. Feel like each object should be it's own miniheap. Or object we'll say. 'allocate X Y' returns an object of size X with Y object references. Default them to some 'null' value. One can then use obj.i32.load or obj.i32.store or obj.i32.load8_u or etc which would take an additional 'object' off the stack & execute those instructions on the memory segment of it. Include an obj.load & obj.store to read the nth object. Include a load.nullobj instruction
 
 Expansion is to include the ability to allocate a variable number of bytes or object slots. Also to have an instruction which'll read from the Nth object slot where N is some runtime value. This would facilitate having a vector of objects as opposed to having to create some cons cell soup
 
@@ -690,19 +690,19 @@ Weak references could be marked as an 'last Z of the Y object references are wea
 
 ## Day Sixty Nine
 
-*2017-06-02* · https://www.patreon.com/serprex/posts/day-sixty-nine-11529597
+_2017-06-02_ · https://www.patreon.com/serprex/posts/day-sixty-nine-11529597
 
 Stayed a couple hours late today preparing for [the open house](https://www.eventbrite.ca/e/mld-anniversary-open-house-tickets-34623382469), so only got around to [getting the code to actually be valid wasm](https://github.com/serprex/luwa/commit/ac7bb9aa56a8177ddb8c498ad1780dbf3094f931) again
 
 ## Day Seventy Two
 
-*2017-06-05* · https://www.patreon.com/serprex/posts/day-seventy-two-11572950
+_2017-06-05_ · https://www.patreon.com/serprex/posts/day-seventy-two-11572950
 
 Saw a write up on a [Racket based 6502 assembler](http://pinksquirrellabs.com/blog/2017/05/30/asi64). Which pretty much reflects what I've been dreaming to do with Guile. So I've started on that. Which means learning Guile.. and Scheme. So I've got something, currently working to get wawa files to compile with a few brackets thrown in
 
 ## Day Seventy Four
 
-*2017-06-07* · https://www.patreon.com/serprex/posts/day-seventy-four-11606631
+_2017-06-07_ · https://www.patreon.com/serprex/posts/day-seventy-four-11606631
 
 Trying to figure out how to implement parser combinators in Guile
 
@@ -710,7 +710,7 @@ Got a copy of node 8. My befunge implementation worked out of the box, competes 
 
 ## Day Seventy Five
 
-*2017-06-08* · https://www.patreon.com/serprex/posts/day-seventy-five-11622203
+_2017-06-08_ · https://www.patreon.com/serprex/posts/day-seventy-five-11622203
 
 So decided to start writing the Guile code backwards. It seems scheme doesn't even have a good builtin syntax for destructuring cons cells so my ideas that this might draw on my Haskell experience is seeming wrong. So func is..
 
@@ -724,7 +724,7 @@ Watched 'hammock driven development', convinced me to go to sleep sober tonight 
 
 ## Day Seventy Seven
 
-*2017-06-10* · https://www.patreon.com/serprex/posts/day-seventy-11660353
+_2017-06-10_ · https://www.patreon.com/serprex/posts/day-seventy-11660353
 
 Committed [wagu](https://github.com/serprex/luwa/commit/38dd6c3f01b4e53bdc0dd1d9cfe50b564158a377). Might as well get it into source control. I'm getting to the point that I've got basic functions to produce an AST of the code & from there I just need to add in codegen. Could probably skip needing a parse phase if I made the code less flat & input a bunch of parentheses
 
@@ -734,7 +734,7 @@ Too bad GHC is huge so I had to uninstall it
 
 ## Day Seventy Nine
 
-*2017-06-12* · https://www.patreon.com/serprex/posts/day-seventy-nine-11688867
+_2017-06-12_ · https://www.patreon.com/serprex/posts/day-seventy-nine-11688867
 
 Decided to get back into the swing of thing with actual development by getting in-browser testing, [fixed up GC](https://github.com/serprex/luwa/commit/275722e5f37deae879a7dbef96249f50de429da2) & now know that it actually works. Real shame node8's wasm validation is broken
 
@@ -744,7 +744,7 @@ Bugs that were fixed in the GC: incorrect order of arguments to memcpy8, util.re
 
 ## Day Eighty
 
-*2017-06-13* · https://www.patreon.com/serprex/posts/day-eighty-11708388
+_2017-06-13_ · https://www.patreon.com/serprex/posts/day-eighty-11708388
 
 10 hour shift cut in on doing as much as I'd've liked
 
@@ -756,7 +756,7 @@ Patreon's text editor is getting even worse. Now it's consistently breaking when
 
 ## Day Eighty Two
 
-*2017-06-15* · https://www.patreon.com/serprex/posts/day-eighty-two-11743594
+_2017-06-15_ · https://www.patreon.com/serprex/posts/day-eighty-two-11743594
 
 Fixed some [little bugs](https://github.com/serprex/luwa/commit/4aede5e38b3d0b688667c2553298e157e8af13eb) last night, getting lex to terminate with an empty array
 
@@ -764,7 +764,7 @@ Fixed some [little bugs](https://github.com/serprex/luwa/commit/23de957155309bcc
 
 Then fit in implementing [identifier lexing](https://github.com/serprex/luwa/commit/ba981f321b178ba38d2dae9668b8ec622cb1d459) before/after making an after-hours hour drive by at the office
 
-Included is a commented out idea of what kind of macro facility I'd like. Pretty tempted to take a dive into implementing a wasm forth *warth* once I finish the lexer
+Included is a commented out idea of what kind of macro facility I'd like. Pretty tempted to take a dive into implementing a wasm forth _warth_ once I finish the lexer
 
 Other direction is to sketch out a bytecode VM, leaving parse/compile to JS for now. Lexer was a bit of an experiment in what it's like to program in this WASM environment I've made (both tool-wise & rt-wise), ideally I'd like to go the PyPy/Rubinus route of trying to implement most of Luwa in Lua
 
@@ -774,7 +774,7 @@ PPS new Patreon theme is a bit is a bit too CAPS LOCK & light-themed for my tast
 
 ## Day Eighty Four
 
-*2017-06-17* · https://www.patreon.com/serprex/posts/day-eighty-four-11776095
+_2017-06-17_ · https://www.patreon.com/serprex/posts/day-eighty-four-11776095
 
 Fixed some issues in pushvec, made a pushstr, use that for [quoted string lexing](https://github.com/serprex/luwa/commit/722c7b4cc226c6b1fa89e20ac9469e780165c8ca) & convert the token stream to using it, ran into some lexer issues with the string table, need to investigate more (adding 'local y = 2' to the ui.js tests cause it to loop infinitely)
 
@@ -782,7 +782,7 @@ Looked to see if there was much existing work in WASM Forths, didn't seem like i
 
 ## Day Eighty Six
 
-*2017-06-19* · https://www.patreon.com/serprex/posts/day-eighty-six-11811089
+_2017-06-19_ · https://www.patreon.com/serprex/posts/day-eighty-six-11811089
 
 Spent yesterday & this morning in a [deep dive debugging session](https://github.com/serprex/luwa/commit/ff6d83de5c11c9f0a4ed3e38264b0252ef9f61b6). Was getting suspicious of bugs as deep as hash or eq. Mostly found out tables were totally broken & fixed that. Few hours later got back to [fix up a couple faux pas](https://github.com/serprex/luwa/commit/415d414ebeed9d34d82acd2fb69b49ce1336f0de) in the lexer & memcpy1rl
 
@@ -790,13 +790,13 @@ Still to do: string escapes, square bracket strings, & the most difficult thing 
 
 ## Day Eighty Seven
 
-*2017-06-20* · https://www.patreon.com/serprex/posts/day-eighty-seven-11840327
+_2017-06-20_ · https://www.patreon.com/serprex/posts/day-eighty-seven-11840327
 
-[Lex multiline strings](https://github.com/serprex/luwa/commit/e838986206ee146c5e6f2ef048fb87e466765308). First it was invalid because I didn't propagate types to all the ifs/loops which never return. Sketched out 2 example strings on paper to keep track of variables. My initial sketch thought i was anchored on the first '\[' but it was being incremented. For now that's still having i be incremented when a \[ is hit, then decrementing it if we get into multiline strings. I was computing the src parameter of memcpy before the call to newstr, but whoops, life's tough when every call to malloc invalidates all your local pointers. I forgot to remove the src calc so I ended up adding src to the pointer twice. The whole br\_if-drop pattern showed up quite a bit, should review how that can be applied to the rest of the codebase. I copied 91 for scanning for the end-of-string marker, needed to change that to 93
+[Lex multiline strings](https://github.com/serprex/luwa/commit/e838986206ee146c5e6f2ef048fb87e466765308). First it was invalid because I didn't propagate types to all the ifs/loops which never return. Sketched out 2 example strings on paper to keep track of variables. My initial sketch thought i was anchored on the first '\[' but it was being incremented. For now that's still having i be incremented when a \[ is hit, then decrementing it if we get into multiline strings. I was computing the src parameter of memcpy before the call to newstr, but whoops, life's tough when every call to malloc invalidates all your local pointers. I forgot to remove the src calc so I ended up adding src to the pointer twice. The whole br_if-drop pattern showed up quite a bit, should review how that can be applied to the rest of the codebase. I copied 91 for scanning for the end-of-string marker, needed to change that to 93
 
 ## Day Ninety
 
-*2017-06-23* · https://www.patreon.com/serprex/posts/day-ninety-11962765
+_2017-06-23_ · https://www.patreon.com/serprex/posts/day-ninety-11962765
 
 String escapes were [relatively straight forward](https://github.com/serprex/luwa/commit/77215b880d469f019f3b3c5c371bc8d58546fed0). [\\x](https://github.com/serprex/luwa/commit/77fd32ee4f9a228eb3be91f8be74a56a0eaa75eb) included creating a helper function which'll be useful for parsing hex numbers. What was missing were tests & \\u, decided to [start with tests](https://github.com/serprex/luwa/commit/1f79cceef4f6f0bc3d339a7103a7342316f0fbed) for once. Which found a bug in tmppop
 
@@ -806,9 +806,9 @@ Still need to implement \\u. Should work out how the ABI will deal with exceptio
 
 ## Day Ninety Three
 
-*2017-06-26* · https://www.patreon.com/serprex/posts/day-ninety-three-12095052
+_2017-06-26_ · https://www.patreon.com/serprex/posts/day-ninety-three-12095052
 
-Wrote [\\u](https://github.com/serprex/luwa/commit/5bdc8e30836fdd8f98f9232b52c1317239105d40) over a quarter hour, referencing libcore's [encode\_utf8](https://github.com/rust-lang/rust/blob/fd9d7aa2cf76c949633cb4156642654238c03921/src/libcore/char.rs#L482). Then this morning I was reading Lua's lexer's source & noticed a \\z, so [I did that](https://github.com/serprex/luwa/commit/4ad2ccb198cd1e7c5b907a1d786599352f3c1ac8). Kinda neet that one can test isspace with 9 \<= x \<= 13 || x == 32. Onwards to having the lexer able to lex something useful, [integers](https://github.com/serprex/luwa/commit/b8a7f3c6d15d45ac6e6c6d58fc2156a65440afec). Decided to take the opportunity to finally optimize string equality to compare in [8 byte chunks](https://github.com/serprex/luwa/commit/7f3ab48062783d05f29814b1b1daf4dc658add1a), splitting up [cleanup](https://github.com/serprex/luwa/commit/ef240a47ef3313e2f6b3906433a591c67e991239) from that portion
+Wrote [\\u](https://github.com/serprex/luwa/commit/5bdc8e30836fdd8f98f9232b52c1317239105d40) over a quarter hour, referencing libcore's [encode_utf8](https://github.com/rust-lang/rust/blob/fd9d7aa2cf76c949633cb4156642654238c03921/src/libcore/char.rs#L482). Then this morning I was reading Lua's lexer's source & noticed a \\z, so [I did that](https://github.com/serprex/luwa/commit/4ad2ccb198cd1e7c5b907a1d786599352f3c1ac8). Kinda neet that one can test isspace with 9 \<= x \<= 13 || x == 32. Onwards to having the lexer able to lex something useful, [integers](https://github.com/serprex/luwa/commit/b8a7f3c6d15d45ac6e6c6d58fc2156a65440afec). Decided to take the opportunity to finally optimize string equality to compare in [8 byte chunks](https://github.com/serprex/luwa/commit/7f3ab48062783d05f29814b1b1daf4dc658add1a), splitting up [cleanup](https://github.com/serprex/luwa/commit/ef240a47ef3313e2f6b3906433a591c67e991239) from that portion
 
 At this point I'd like to touch vm.wawa, I'm thinking the first stage JIT could actually be producing a hardcoded sequence of call instructions, don't know if the WASM JIT'll inline the calls whenever that happens to become hot. Wanting to keep the output compact. Calling convention of opcode should use tmpstack as the lua stack. My JS Lua toy used generators as API, tmpstack won't be sufficient for coroutines. So I have to have a function take its stack & base as per toy. But this feels like coroutines might end up eating up indeterminate call stack. & this doesn't allow pausing the interpreter in order to let the page refresh. So I can't use the WASM callstack
 
@@ -820,7 +820,7 @@ Ugh. Maybe I should focus on tagged integers first
 
 ## Day Ninety Five
 
-*2017-06-28* · https://www.patreon.com/serprex/posts/day-ninety-five-12203928
+_2017-06-28_ · https://www.patreon.com/serprex/posts/day-ninety-five-12203928
 
 Implementing [decimals](https://github.com/serprex/luwa/commit/da5453b6dcadef1a36529edc6ea1121604c91ccb) got some test coverage into wawa's untested float handing. This left hex & exponent bits, had a clearer idea of how to [tie hex into things](https://github.com/serprex/luwa/commit/aaa545298bd72f86eaaf9b15c9e68719444ed790), so did that, mostly tweaking decimal code to use chex instead of converting ascii digits to integers inline. Took a break to try tune a Werewolf strugging to finish Act2NM which previously had all negative res, Dark Clan Crusher is not a good weapon for the build either despite the +2 to all skills. Afterwards implemented [e/p](https://github.com/serprex/luwa/commit/3144048d2b8b5ba897d9753a31a5f0a6c8ede622)
 
@@ -832,13 +832,13 @@ ALSO, I'm thinking I should investigate the use of indirect table calling to ent
 
 ## Day Ninety Eight
 
-*2017-07-02* · https://www.patreon.com/serprex/posts/day-ninety-eight-12423754
+_2017-07-02_ · https://www.patreon.com/serprex/posts/day-ninety-eight-12423754
 
 Shower thoughts reminded me to implement [+/- for e/p](https://github.com/serprex/luwa/commit/6a1ad24c80e33c2d31b8ecc3f1a1c64e293d405c). Have started sketching vm on paper. Started a [Lua prelude](https://github.com/serprex/luwa/commit/1288b310d98c7f71db0561775ea3b14db39cfd06). Removed [labels from func](https://github.com/serprex/luwa/commit/1befb0f7640b83d3b19662574ae699e177fa189e), I think I can essentially implement it as a vec. So many offsets. Also my hashing is broken: it uses identity as a hash value, but identity changes in compaction. So either rehash on compaction or have a global id counter. I could defer rehash. If I have a counter I need to store hash values in vecs & tables. Potentially not vecs if I don't allow vecs to be hashed. Brings in the concept of having a with-hash/without-hash monomorphisation process. Which gets into more codegen which means taking a dive into trying out Forth. Would also be useful to come up with a method to name field offsets because too many bugs happened when table's layout changed to have capacity stored with the buffer
 
 ## Day Hundred One
 
-*2017-07-06* · https://www.patreon.com/serprex/posts/day-hundred-one-12516452
+_2017-07-06_ · https://www.patreon.com/serprex/posts/day-hundred-one-12516452
 
 Decided new assembler will be a [Lua DSL](https://github.com/serprex/luwa/commit/ff5f3fe9240cf2d7ff30b0d0c0c2ae63a40103f7). Evolved that over this evening. Amusingly there are [no string literals in the generator code for std](https://github.com/serprex/luwa/commit/784151466ddae2fa8a5e25dcb4cb408925bd56e9), so so much for f 'x' application syntax. Would prefer the DSL in Haskell. This is looking alright tho, have some ideas to execute function blocks with an \_ENV set to get the method from the function so one doesn't have to spam 'f:' prefixes, would require binding methods inside the func closure in order to make self an upval
 
@@ -846,7 +846,7 @@ So going to focus on getting this new DSL both working & ported to. Then I'll up
 
 ## Day Hundred Five
 
-*2017-07-10* · https://www.patreon.com/serprex/posts/day-hundred-five-12803940
+_2017-07-10_ · https://www.patreon.com/serprex/posts/day-hundred-five-12803940
 
 [Development](https://github.com/serprex/luwa/commit/1ee728f4d9b3252ff264e63e20956ec37368086a)[of](https://github.com/serprex/luwa/commit/468049a4d361ce23f85d9ec1d041ed07eb5e0e25)[the](https://github.com/serprex/luwa/commit/2601633fdd9b4a555adf60a7b695bbb0702110ce)[lua](https://github.com/serprex/luwa/commit/262ddc9d014d6f0f1165bb4f590dda9bf9daca8a)-[as](https://github.com/serprex/luwa/commit/dc2e6140d4de902441936084ef6eff7cfa48a352)-[macro](https://github.com/serprex/luwa/commit/4d95190fcaea3ee672c528bc6ffef2edf2f80fa4)-[lang](https://github.com/serprex/luwa/commit/b3f7a86ffc849cf79ffb15c4e197cf77e2aff39a)[assembler](https://github.com/serprex/luwa/commit/093198782f08122e69df1af1ad0f36616292abe8)[is](https://github.com/serprex/luwa/commit/c7a343c7c2ea510afa74b32019ea2d8d557fa147)[almost](https://github.com/serprex/luwa/commit/68db9baee9f761d3e6cafdc224a494421d43c880)[working](https://github.com/serprex/luwa/commit/b22ca7906c06f78e2ffe1b30c8bbb79a0bb0cf1b)[.](https://github.com/serprex/luwa/commit/adb8ee41aec6a21c5f1105015f4315623b16aeae)[.](https://github.com/serprex/luwa/commit/6cc1a3a1e200e19f0e1e8603038d0441752bed3e)[.](https://github.com/serprex/luwa/commit/4f7f69eab9bd26064f388f8632fbeac091613397)
 
@@ -854,7 +854,7 @@ Sprinked in there is implementing table.insert/table.remove/table.move/table.sor
 
 ## Day Hundred Six
 
-*2017-07-11* · https://www.patreon.com/serprex/posts/day-hundred-six-12873492
+_2017-07-11_ · https://www.patreon.com/serprex/posts/day-hundred-six-12873492
 
 [It works](https://github.com/serprex/luwa/commit/14fd8d906212950a044ab95378284b9b5fc43056)
 
@@ -864,17 +864,17 @@ Now to transition to field access by macro. Was planning to do that today but th
 
 ## Hundred Seven
 
-*2017-07-12* · https://www.patreon.com/serprex/posts/hundred-seven-12902600
+_2017-07-12_ · https://www.patreon.com/serprex/posts/hundred-seven-12902600
 
 [Simplified local declarations](https://github.com/serprex/luwa/commit/3f6aff77ab3a8d691ca778f25c974b1a179e1171). Having the API match the WASM format ends up making the code simpler too
 
 [Field offset stuff](https://github.com/serprex/luwa/commit/badac4db21d24b4f8d0a63076b270df82c81727e) turned out to be really easy, this is kind of doing it in an easy way tho. Ideally I'd like to capture information about objects in the type inference, have a whole subclassing thing going on, but we'll see if things are well enough without. Unsure how to make a clean type-dispatch macro too
 
-[Data](https://github.com/serprex/luwa/commit/a63ea7bb37c8db11bfcbe5ef3d5a65b8f98cefd4) for simplifying init. Kind of neat that 'eqz eqz' gets to be a byte shorter than 'i32 0 eq'. Don't really like the choice to have both a static index & computed offset for data. Should've had i32.add included in init\_expr spec originally & dropped the index field
+[Data](https://github.com/serprex/luwa/commit/a63ea7bb37c8db11bfcbe5ef3d5a65b8f98cefd4) for simplifying init. Kind of neat that 'eqz eqz' gets to be a byte shorter than 'i32 0 eq'. Don't really like the choice to have both a static index & computed offset for data. Should've had i32.add included in init_expr spec originally & dropped the index field
 
 ## Hundred Eleven
 
-*2017-07-16* · https://www.patreon.com/serprex/posts/hundred-eleven-13021030
+_2017-07-16_ · https://www.patreon.com/serprex/posts/hundred-eleven-13021030
 
 [Development on hold while my spare development time is invested elsewhere](https://github.com/serprex/backend-coding-challenge)
 
@@ -884,7 +884,7 @@ Also found a [bug report](https://bugs.chromium.org/p/v8/issues/detail?id=6204) 
 
 ## Hundred Nineteen
 
-*2017-07-24* · https://www.patreon.com/serprex/posts/hundred-nineteen-13254527
+_2017-07-24_ · https://www.patreon.com/serprex/posts/hundred-nineteen-13254527
 
 Did a bit of cleanup over past week still
 
@@ -896,9 +896,9 @@ Did a bit of cleanup over past week still
 
 [Turns out that pattern applies all over lex](https://github.com/serprex/luwa/commit/6441544cef0af0f605a842519b9b6ba4e3d34b4b)
 
-[Table sections](https://github.com/serprex/luwa/commit/56e7e3c7a2bd405895f6ff3a3b6955acd54d3b35). [Continued](https://github.com/serprex/luwa/commit/56e7e3c7a2bd405895f6ff3a3b6955acd54d3b35). So in trying to figure out how I'm going to do dynamic code loading & builtin functions, I've kept coming across Tables being the 'how to do dynamic linking' thing. Finally starting to click: Tables allow for boxed functions through their integer representation. Alternative would be making a hard coded br\_table 'syscall' function. Now that I think about it I kind of like the syscall approach. Thinking generated wasm can be appended to the table (or replace indices), but that'd have to be worked out with CALL\_FUNCTION needing to not push the wasm callstack depth, only the reified stack depth, in order to have straight forward YIELD & other goodies
+[Table sections](https://github.com/serprex/luwa/commit/56e7e3c7a2bd405895f6ff3a3b6955acd54d3b35). [Continued](https://github.com/serprex/luwa/commit/56e7e3c7a2bd405895f6ff3a3b6955acd54d3b35). So in trying to figure out how I'm going to do dynamic code loading & builtin functions, I've kept coming across Tables being the 'how to do dynamic linking' thing. Finally starting to click: Tables allow for boxed functions through their integer representation. Alternative would be making a hard coded br_table 'syscall' function. Now that I think about it I kind of like the syscall approach. Thinking generated wasm can be appended to the table (or replace indices), but that'd have to be worked out with CALL_FUNCTION needing to not push the wasm callstack depth, only the reified stack depth, in order to have straight forward YIELD & other goodies
 
-[frexp](https://github.com/serprex/luwa/commit/7cd6774ec38ded35ea9a86008f80424fc17780e4). Thanks musl. Some really gross frexp implementations in the binaryen test suite, giant br\_table over if x == 0 else if x == 0x7ff. Going to want to revisit this after having added a datastack in order to have a str variant of the vec tmpstack. Will also have to really figure out how the whole builtin ABI works for math\_frexp
+[frexp](https://github.com/serprex/luwa/commit/7cd6774ec38ded35ea9a86008f80424fc17780e4). Thanks musl. Some really gross frexp implementations in the binaryen test suite, giant br_table over if x == 0 else if x == 0x7ff. Going to want to revisit this after having added a datastack in order to have a str variant of the vec tmpstack. Will also have to really figure out how the whole builtin ABI works for math_frexp
 
 [lx.length was undefined](https://github.com/serprex/luwa/commit/f0aff4400f7cc63398b9d29dfb540c7cbe1b551c). Lex2 now gets as far as runbc, where it explodes with some ridiculous arg value. Kind of surprised it gets through codegen at all
 
@@ -908,7 +908,7 @@ Did a bit of cleanup over past week still
 
 ## Hundred Twenty Six
 
-*2017-07-31* · https://www.patreon.com/serprex/posts/hundred-twenty-13538197
+_2017-07-31_ · https://www.patreon.com/serprex/posts/hundred-twenty-13538197
 
 [This kind of commit feels good](https://github.com/serprex/luwa/commit/73f131c349ca8cf404dfaee9d0a7e952f61df732). Don't even care that it's moot when that bit of code never worked to begin with
 
@@ -926,7 +926,7 @@ Overall binary size has increased from [this change](https://github.com/serprex/
 
 ## 80
 
-*2017-08-02* · https://www.patreon.com/serprex/posts/80-13601752
+_2017-08-02_ · https://www.patreon.com/serprex/posts/80-13601752
 
 Yesterday [basic refactoring & stack push ops](https://github.com/serprex/luwa/commit/70bcae679eb608b7f33964347a04cffa0d3ba516)
 
@@ -934,11 +934,11 @@ Today [return & pcall](https://github.com/serprex/luwa/commit/a269410967a89a523f
 
 Tomorrow.. we'll see
 
-ofc this is all very broken progress. The core ideas being pushed so far are summarized in [the comment atop vm/rt](https://github.com/serprex/luwa/commit/a269410967a89a523fd09decb9dcdd12a0977a36#diff-bd31a30295ec7240668c6fe2279b2a3eR1). Tempting to shortcut stuff like BIN\_ADD like I did in the js implementation, ignoring metatables, but I think it's really important to address the fact that all ops can get into our callstack mess
+ofc this is all very broken progress. The core ideas being pushed so far are summarized in [the comment atop vm/rt](https://github.com/serprex/luwa/commit/a269410967a89a523fd09decb9dcdd12a0977a36#diff-bd31a30295ec7240668c6fe2279b2a3eR1). Tempting to shortcut stuff like BIN_ADD like I did in the js implementation, ignoring metatables, but I think it's really important to address the fact that all ops can get into our callstack mess
 
 ## 85
 
-*2017-08-07* · https://www.patreon.com/serprex/posts/85-13712200
+_2017-08-07_ · https://www.patreon.com/serprex/posts/85-13712200
 
 So pcall needs to be rewritten
 
@@ -956,7 +956,7 @@ Meanwhile added some stuff to prelude: [xpcall](https://github.com/serprex/luwa/
 
 ## 87
 
-*2017-08-09* · https://www.patreon.com/serprex/posts/87-13756920
+_2017-08-09_ · https://www.patreon.com/serprex/posts/87-13756920
 
 Started falling back into smaller commits
 
@@ -970,7 +970,7 @@ zzz
 
 ## 8d
 
-*2017-08-15* · https://www.patreon.com/serprex/posts/8d-13864320
+_2017-08-15_ · https://www.patreon.com/serprex/posts/8d-13864320
 
 Feels good to get [coroutine.status](https://github.com/serprex/luwa/commit/3d9449fc83526cdfd80fa8ae1a13835f48980ba4) out of my head. One of those trivial things that kept intruding my consciousness. Also stack machines are hard, was visualizing AST, so figured tee load i32load i32load would be fine.. whoops, i32load doesn't go to a different stack
 
@@ -982,13 +982,13 @@ tonum/toint gets into the idea that I need to start breaking up rt/vm with [vari
 
 [init](https://github.com/serprex/luwa/commit/2c1dfb3243945a16ca009c452cc15e6a2315f231). Kind of complicated having to allocate multiple objects, which means making them reachable from root set, while in the midst of creating what's essentially the root set. This also makes it that init will probably get mostly copied for coroutine.create, where the previous oluastack will have to be set as the caller of the new oluastack. Dunno. Maybe I can have init set caller to the old oluastack & then nil it out if we're the real deal
 
-I was going to do [UNARY\_LENGTH](https://github.com/serprex/luwa/commit/2216c2eb6409cb4cba68bc5797afdfc9ecd92636) but then I decided I didn't want to write out the whole metacall ceremony again. It's probably a better choice of metamethod to implement than equality since it's an unary op, doesn't have that boolify behavior..
+I was going to do [UNARY_LENGTH](https://github.com/serprex/luwa/commit/2216c2eb6409cb4cba68bc5797afdfc9ecd92636) but then I decided I didn't want to write out the whole metacall ceremony again. It's probably a better choice of metamethod to implement than equality since it's an unary op, doesn't have that boolify behavior..
 
 Became ill. Drank too much tea over past couple days. Was able to pierce the veil of delirium enough to get ['return nil'](https://github.com/serprex/luwa/commit/5bf92c961d092cbee2a0c18037a903156b436be5) working. Also side tracked in collaborating with antiaverage to get openEtG working on https. Got that finally working seamlessly at 5 in the morning..
 
 ## 94
 
-*2017-08-22* · https://www.patreon.com/serprex/posts/94-13986819
+_2017-08-22_ · https://www.patreon.com/serprex/posts/94-13986819
 
 [memcpy4, broken switch, drop underscore](https://github.com/serprex/luwa/commit/9b4c2f40c078377aac0c03b1bd7b7d4bfb99d5ab)
 
@@ -998,13 +998,13 @@ switch makes this all pretty clean. Took longer than expected to get it all work
 
 ## 99
 
-*2017-08-27* · https://www.patreon.com/serprex/posts/99-14069497
+_2017-08-27_ · https://www.patreon.com/serprex/posts/99-14069497
 
 Turns out [unary](https://github.com/serprex/luwa/commit/e6b0aeab70a3486441c96c05f7b8edb0cc14984d) operators are pretty easy. [Coalescing](https://github.com/serprex/luwa/commit/905dbac8f1bd483494e94fd8062ce7db50d20abf) is a slow path. [getmetatable/setmetatable+syscall](https://github.com/serprex/luwa/commit/436c7271120fcd116af30e906919afe7a7e55254). Kind of feeling like syscall could be split up into an opcode for reach syscall. Will come back to that later when I have an idea of opspace usage. May specialize the readarg there to only be 1 byte. In the end syscall is meant for handwritten bytecode. [Split out stdmath from rt/std](https://github.com/serprex/luwa/commit/ec7b851563c9c77aa4df9816afd64085cb6cb560). Includes capturing globals to avoid global rewrite messing up internal implementations in prelude. Not sure how I'll deal with my use of internal methods. ie io.input():read(x) is how io.read is implemented, but I don't have access to file object's metatable in prelude without instantiation. Don't know, haven't thought too much about files, there kind of out of place in this environment to begin with. [Indexing](https://github.com/serprex/luwa/commit/c2afd9a117193dbe0e76f071ac0f3112d7568e08) is a binary operator. Whole file for [strcmp](https://github.com/serprex/luwa/commit/052ad82539cc60e05d3ba86168b9f1f60a4f452f). strcmp is a fun case of where big endian wins over little endian. [lt/le/gt/ge](https://github.com/serprex/luwa/commit/dcaed9407cff5a41fe23075a630514a9dfdd980c). [Whoops](https://github.com/serprex/luwa/commit/bc0ac71bd71b85a90663abf09b3c2d42b64a1a21). All this metatable stuff prompts [yet another ABI revamp](https://github.com/serprex/luwa/commit/240e6a9c5ccabf7710bd20fec708bb4410be540b). At first it starts with deciding to fold coro.obj into coro.stack, the idea being that I should work so hard to optimize out copying in return logic if it's going to bring about copying in call logic, & I can make calls be zero copy. Also [revise init](https://github.com/serprex/luwa/commit/c59d113953ad1cc41ec672f761f984959d38df48) to reuse the oluastack being passed in, program arguments already on stack we were zeroing the length of previously. Then the ABI went full [base+offsets](https://github.com/serprex/luwa/commit/11b0edc74d038af6ffe43a9a5f9c088e7cb80d73), params/locals are separated now, since ... has to exist between params & locals. [First stab at reworking rt/vm with these changes](https://github.com/serprex/luwa/commit/94507ac5f9ca6b82b919dbca381dd29fad7afdae), mind's been adrift on this, can't find a hook to grind, adrift in the shallows, face up, sun down, visitors from abstract space, need to close eyes & resume tunnel vision, world's passing me by, I'm not interested in that trolley ride, just need to focus on the little things, things that matter to me
 
 ## 9c
 
-*2017-08-30* · https://www.patreon.com/serprex/posts/9c-14116947
+_2017-08-30_ · https://www.patreon.com/serprex/posts/9c-14116947
 
 [Static handrolled functions](https://github.com/serprex/luwa/commit/13fbb6d6543a323c3bbab9cbaf86717e417bf76d)
 
@@ -1018,7 +1018,7 @@ debug.getmetatable/debug.setmetatable really shook the boat. Going to have to sw
 
 ## a2
 
-*2017-09-05* · https://www.patreon.com/serprex/posts/a2-14229136
+_2017-09-05_ · https://www.patreon.com/serprex/posts/a2-14229136
 
 [Look ma software architecture](https://github.com/serprex/luwa/commit/20fb7c6edf4fe3998aff9addd65dcf92e896dd54). [Coroutine return](https://github.com/serprex/luwa/commit/79bd214682271605dfd93cb67b0ef7259889cbbf). Will have to reuse most of that for yield syscall. Remember that I'm dealing with [shorts & bools](https://github.com/serprex/luwa/commit/0736d67414a03962c2f681d8fed24fd64ab4748f)
 
@@ -1026,7 +1026,7 @@ It's frustrating to've left return logic at that cusp, I recall writing it, thin
 
 ## ab
 
-*2017-09-14* · https://www.patreon.com/serprex/posts/ab-14370219
+_2017-09-14_ · https://www.patreon.com/serprex/posts/ab-14370219
 
 It seems I won't have to translate musl to wasm for [basic math functions](https://github.com/serprex/luwa/commit/4ca0aa22d5e80b9b5b61f244228669987dcd0e22). I wasn't sure I'd be able to use Math.sin et al without boxing them, & digging into things it seems Chrome at least may've implemented specialized JIT logic for these functions. So it seems that importing Math from JS is both correct & easy
 
@@ -1040,7 +1040,7 @@ Meanwhile I do not want to lose touch so I got the new ABI's code [working again
 
 ## bb
 
-*2017-09-30* · https://www.patreon.com/serprex/posts/bb-14619321
+_2017-09-30_ · https://www.patreon.com/serprex/posts/bb-14619321
 
 [Shed the past](https://github.com/serprex/luwa/commit/2611e88841b795e7b9894d6edbecf70a4080f3b7)
 
@@ -1056,7 +1056,7 @@ Considered going straight for bootstrapping by implementing bc.js rewrite in Lua
 
 ## c7
 
-*2017-10-12* · https://www.patreon.com/serprex/posts/c7-14840675
+_2017-10-12_ · https://www.patreon.com/serprex/posts/c7-14840675
 
 So my lexer [failed on newlines](https://github.com/serprex/luwa/commit/c11cc6e6cdc74c32a56a2475cdc71efad4821b76)
 
@@ -1102,7 +1102,7 @@ To oblivion & back, as they say
 
 ## e0
 
-*2017-11-06* · https://www.patreon.com/serprex/posts/e0-15234780
+_2017-11-06_ · https://www.patreon.com/serprex/posts/e0-15234780
 
 Finished conversion of oetg to preact this weekend. So that can't help me procrastinate so much now
 
@@ -1120,7 +1120,7 @@ On the other end I'm weighing if I really want to push for an SSA bytecode. But 
 
 ## f3
 
-*2017-11-25* · https://www.patreon.com/serprex/posts/f3-15538357
+_2017-11-25_ · https://www.patreon.com/serprex/posts/f3-15538357
 
 So I think the last time I posted we were about [here](https://github.com/serprex/luwa/commit/07b43696c7453cae2acd27078c5950dec7ba4b70) 
 
@@ -1140,7 +1140,7 @@ Finally [indexing-from-1 is terrible](https://github.com/serprex/luwa/commit/a42
 
 ## fc
 
-*2017-12-04* · https://www.patreon.com/serprex/posts/fc-15696095
+_2017-12-04_ · https://www.patreon.com/serprex/posts/fc-15696095
 
 [Multiple return values](https://github.com/serprex/luwa/commit/244220b5afa047bb5e2b8ebe20cc0165e62d3edd) from a tail call bit me, don't know how that random yield-nil got there, could git blame for it, there's enough blame in the world, more off-by-1, multiple return was producing nil pushes
 
@@ -1166,9 +1166,9 @@ Implemented the [simpler instructions](https://github.com/serprex/luwa/commit/78
 
 ## 109
 
-*2017-12-17* · https://www.patreon.com/serprex/posts/109-15921493
+_2017-12-17_ · https://www.patreon.com/serprex/posts/109-15921493
 
-So I started on implementing [Call](https://github.com/serprex/luwa/commit/4980114a64a5b91c9e30f6bc86912deb4e26a797). Skipped handling chained call at first, but that soon [followed](https://github.com/serprex/luwa/commit/af722127e92f7a9125ab09bcb5387bac11bcb29f). Bit by bit I'd keep rereading this instruction, [fixing little things](https://github.com/serprex/luwa/commit/810c99adf97a5a425a997d3b6cdc6ce9e4bc7603). Only writing locals/frame offsets for [first call of chain](https://github.com/serprex/luwa/commit/c1122aed0d19cf1fae41a3efdbb88dcd667d2b10) as the remaining will have to be resolved in Return. Took this long to notice I wasn't having calls [start with pc at 0](https://github.com/serprex/luwa/commit/ca7c42262f8e5ece47e964846498938fd79bd433), also made sure that this particular call should be implemented: we're calling [debug\_setmetatable('', { \_\_index = string})](https://github.com/serprex/luwa/commit/b1c484fcca2c934a67784a88968dbc7166fe6da3). Took a break from Call to implement [AppendVarg](https://github.com/serprex/luwa/commit/4ebaf78bc0a5c122997622b974702d012ab2802d). Finally got around to [writing objframe](https://github.com/serprex/luwa/commit/d512ea8a3f2765140c5c93c04e66e646bc640eab) since it's kind of important
+So I started on implementing [Call](https://github.com/serprex/luwa/commit/4980114a64a5b91c9e30f6bc86912deb4e26a797). Skipped handling chained call at first, but that soon [followed](https://github.com/serprex/luwa/commit/af722127e92f7a9125ab09bcb5387bac11bcb29f). Bit by bit I'd keep rereading this instruction, [fixing little things](https://github.com/serprex/luwa/commit/810c99adf97a5a425a997d3b6cdc6ce9e4bc7603). Only writing locals/frame offsets for [first call of chain](https://github.com/serprex/luwa/commit/c1122aed0d19cf1fae41a3efdbb88dcd667d2b10) as the remaining will have to be resolved in Return. Took this long to notice I wasn't having calls [start with pc at 0](https://github.com/serprex/luwa/commit/ca7c42262f8e5ece47e964846498938fd79bd433), also made sure that this particular call should be implemented: we're calling [debug_setmetatable('', { \_\_index = string})](https://github.com/serprex/luwa/commit/b1c484fcca2c934a67784a88968dbc7166fe6da3). Took a break from Call to implement [AppendVarg](https://github.com/serprex/luwa/commit/4ebaf78bc0a5c122997622b974702d012ab2802d). Finally got around to [writing objframe](https://github.com/serprex/luwa/commit/d512ea8a3f2765140c5c93c04e66e646bc640eab) since it's kind of important
 
 [Removed NIL == 0 asserts](https://github.com/serprex/luwa/commit/1907e5bdc6b03e8e4cb2a03a8d213f7148a2bd04). This one I'm kind of worried about wrt GC RFC. Hopefully I get to keep nil at 0 & false at 8 so that truthiness can just compare if address is greater than false. Need to have the ability for static objects to exist alongside the GCed objects. Not sure if my input on WASM would be wanted. On the one hand I'm writing a significant amount of WASM, on the other hand I'm writing some crazy hand written WASM target which isn't the intended use case compared to LLVM/emscripten. & my thoughts all unstructured, I don't know, I probably wouldn't know how to express these things. At work we're trying to have specs for product features, I tried writing a spec of what I'm working on, but it just came out as some stream of consciousness about implementation possibilities & then randomly ended at some point where I got bored enough to go back to programming
 
@@ -1176,25 +1176,25 @@ So I started on implementing [Call](https://github.com/serprex/luwa/commit/49801
 
 Whereas [this small commit](https://github.com/serprex/luwa/commit/29d75898aae38549f21bfff1be946da240082231) was prepared to be surgical: write out on paper what I need, review how I'm not doing that, then do that
 
-So I turn my gaze to [Return](https://github.com/serprex/luwa/commit/02bfc3e9dd97c7d8564434bfebce7a44212a5b1d). But first [stdmath wasn't being included](https://github.com/serprex/luwa/commit/b4ed7be484888349a1c5a62d6a1524b4eb0628ed) by accident so of course it was totally broken. [& secondly](https://github.com/serprex/luwa/commit/3f0b9fa8be2537c387e680db641b5240a319b335) I've been itching to fix up this scope resolution nit. & thirdly the call kept going to coroutine.create rather than debug\_setmetatable & it took me a couple days to finally figure out that [I wasn't boxing locals](https://github.com/serprex/luwa/commit/8f284a72c375bc0cb37cb2cac86082c9dac9d9be) so the boxing instructions were being applied to nil, but of course it's no big deal to write randomly in the memory of false/true since nobody really reads that memory anyways. So I tried to [unify this boxing logic & it was broken](https://github.com/serprex/luwa/commit/909d22d9f02cf72254ef75daa349ead2005da05d). Because I was generating boxing instructions based on namety which creates entries for every use of a name, not just its declaration, causing \_ENV to be boxed multiple times, but came up with a nice [fix that's just linear scans](https://github.com/serprex/luwa/commit/2694824eaaae02ba0771d929dd7596be1cce9fa4). Part of what was making debugging this difficult was that [rebuilding bootrt wasn't triggering a rebuild of rt.wasm](https://github.com/serprex/luwa/commit/a452fab488879e0d648baeb62dd8995c4bed7946)
+So I turn my gaze to [Return](https://github.com/serprex/luwa/commit/02bfc3e9dd97c7d8564434bfebce7a44212a5b1d). But first [stdmath wasn't being included](https://github.com/serprex/luwa/commit/b4ed7be484888349a1c5a62d6a1524b4eb0628ed) by accident so of course it was totally broken. [& secondly](https://github.com/serprex/luwa/commit/3f0b9fa8be2537c387e680db641b5240a319b335) I've been itching to fix up this scope resolution nit. & thirdly the call kept going to coroutine.create rather than debug_setmetatable & it took me a couple days to finally figure out that [I wasn't boxing locals](https://github.com/serprex/luwa/commit/8f284a72c375bc0cb37cb2cac86082c9dac9d9be) so the boxing instructions were being applied to nil, but of course it's no big deal to write randomly in the memory of false/true since nobody really reads that memory anyways. So I tried to [unify this boxing logic & it was broken](https://github.com/serprex/luwa/commit/909d22d9f02cf72254ef75daa349ead2005da05d). Because I was generating boxing instructions based on namety which creates entries for every use of a name, not just its declaration, causing \_ENV to be boxed multiple times, but came up with a nice [fix that's just linear scans](https://github.com/serprex/luwa/commit/2694824eaaae02ba0771d929dd7596be1cce9fa4). Part of what was making debugging this difficult was that [rebuilding bootrt wasn't triggering a rebuild of rt.wasm](https://github.com/serprex/luwa/commit/a452fab488879e0d648baeb62dd8995c4bed7946)
 
 So I can get back to implementing Return now. Also read [On Unnatural Authority](https://www.goodreads.com/review/show/2196141549)
 
 ## 119
 
-*2018-01-02* · https://www.patreon.com/serprex/posts/119-16172602
+_2018-01-02_ · https://www.patreon.com/serprex/posts/119-16172602
 
-Been reading quite a bit, [The Man Who Japed](https://www.goodreads.com/review/show/2217261863), [Gone with the Wind](https://www.goodreads.com/review/show/2219832153), came out of reading *Choke* not knowing what to think, soon to be done *Confessions of a Crap Artist*, I took to trying to bring the parser/codegen into the bootstrap process in order to be able to have a working REPL, but upon hitting a memory corruption bug the lexer hits when a GC cycle triggers, I decided to focus on removing the huge reliance on global state in the assembler. I'd like to merge rt & luart so that the assembler might be fitted to be the mechanism to produce WASM at runtime. Currently is generating code for lex.wasm that produces a memory fault when creating rt.wasm. So that's been cause for the commit silence, not entirely due to [holidays](http://fiction.wikia.com/wiki/2018_walking_back_into_the_present) & bookishness
+Been reading quite a bit, [The Man Who Japed](https://www.goodreads.com/review/show/2217261863), [Gone with the Wind](https://www.goodreads.com/review/show/2219832153), came out of reading _Choke_ not knowing what to think, soon to be done _Confessions of a Crap Artist_, I took to trying to bring the parser/codegen into the bootstrap process in order to be able to have a working REPL, but upon hitting a memory corruption bug the lexer hits when a GC cycle triggers, I decided to focus on removing the huge reliance on global state in the assembler. I'd like to merge rt & luart so that the assembler might be fitted to be the mechanism to produce WASM at runtime. Currently is generating code for lex.wasm that produces a memory fault when creating rt.wasm. So that's been cause for the commit silence, not entirely due to [holidays](http://fiction.wikia.com/wiki/2018_walking_back_into_the_present) & bookishness
 
 ## 120
 
-*2018-01-09* · https://www.patreon.com/serprex/posts/120-16302204
+_2018-01-09_ · https://www.patreon.com/serprex/posts/120-16302204
 
 Going to start from before the last, since I skipped going over past commits last time, all strung out to dry
 
 [Looking back now](https://github.com/serprex/luwa/commit/200cdbea175b06dda0d011ea5261375f9e90feab), seeing how I just call it silly, the message rings true, but I'm looking it at it now without context. Been away from vm code for awhile now. But I recall this being a classic case of just having to sit down & do the hard word of step-by-step reasoning
 
-Trivial [optimizations](https://github.com/serprex/luwa/commit/c5acec27f9eed917619785a674c18907823fb3b7) are always a good way to kill time. Started digging into the [edge cases of assert](https://github.com/serprex/luwa/commit/aea168e386d0fe8a865bedd5fe55094de5aa3c8c), not sure what got me reading over coroutine stuff, I was kind of tinkering with going the implement pcall on coroutines idea. [LOAD\_FUNC](https://github.com/serprex/luwa/commit/45a23067545dd4be67f701d9d1e7c38fbc9c356d) & decided to not put math.deg/math.rad constants as free variables, ideally the implementation can do constant propagation
+Trivial [optimizations](https://github.com/serprex/luwa/commit/c5acec27f9eed917619785a674c18907823fb3b7) are always a good way to kill time. Started digging into the [edge cases of assert](https://github.com/serprex/luwa/commit/aea168e386d0fe8a865bedd5fe55094de5aa3c8c), not sure what got me reading over coroutine stuff, I was kind of tinkering with going the implement pcall on coroutines idea. [LOAD_FUNC](https://github.com/serprex/luwa/commit/45a23067545dd4be67f701d9d1e7c38fbc9c356d) & decided to not put math.deg/math.rad constants as free variables, ideally the implementation can do constant propagation
 
 [This bug](https://github.com/serprex/luwa/commit/3fff30af3a9dedc8ed623b816f79b802488dff52) was fun. I had to work backwards, from the lexer, trying to determine why there'd be some massive constant appearing, noticing the uncanny constants being ASCIIish. Went as far as printing stuff to see that I most certainly was pushing what I thought. Ah well, need to learn bugs can appear anywhere when one decides to shave the yak
 
@@ -1224,7 +1224,7 @@ Anyways read [The World Jones Made](https://www.goodreads.com/review/show/224631
 
 ## 121
 
-*2018-01-10* · https://www.patreon.com/serprex/posts/121-16322450
+_2018-01-10_ · https://www.patreon.com/serprex/posts/121-16322450
 
 Did some recording while [programming](https://github.com/serprex/luwa/commit/996dcd2769ccda6f838a25e9c57d017980e2812a) today
 
@@ -1236,7 +1236,7 @@ Fruits of this labor: https://github.com/serprex/luwa/commit/996dcd2769ccda6f838
 
 ## 133
 
-*2018-01-28* · https://www.patreon.com/serprex/posts/133-16661243
+_2018-01-28_ · https://www.patreon.com/serprex/posts/133-16661243
 
 Made a [program](https://github.com/serprex/luwa/commit/cdfc1ffc7bbc842968d68f89e1ea2b6a1ed8a362) to dump lexer output. I had some inspiration to create a webui which could be used to introspect the heap, inspecting bytecode with opcodes spilling out everywhere, but I decided to stick with the echo spam I've been getting along with. Eventually
 
@@ -1292,7 +1292,7 @@ Read [The Penultimate Truth](https://www.goodreads.com/review/show/2252613546) p
 
 ## 149
 
-*2018-02-19* · https://www.patreon.com/serprex/posts/149-17078805
+_2018-02-19_ · https://www.patreon.com/serprex/posts/149-17078805
 
 tmw you fix bugs, but [nothing changed](https://github.com/serprex/luwa/commit/e1c2811d95fa080ddfcefe3b31e9a6a5f7fdd738) 
 
@@ -1316,11 +1316,11 @@ Turns out nodejs has [readline](https://github.com/serprex/luwa/commit/42c3405cf
 
 [\_VERSION depends on package.json](https://github.com/serprex/luwa/commit/0d67fe76752a59d5c07d677cb3d71ad63cd848d6)
 
-For some reason tblget is failing to work on \_ENV for load, echoing seems to show it's there, testing tblset/tblget is working alright when reusing a string, so something's pretty wrong with hashing & string identity stuff. Need to look into that. Was hoping to this weekend, but instead of doing that & reading *Left Hand of Darkness*, I spent 35 hours at the office this weekend & am going in tomorrow despite it being a statutory holiday
+For some reason tblget is failing to work on \_ENV for load, echoing seems to show it's there, testing tblset/tblget is working alright when reusing a string, so something's pretty wrong with hashing & string identity stuff. Need to look into that. Was hoping to this weekend, but instead of doing that & reading _Left Hand of Darkness_, I spent 35 hours at the office this weekend & am going in tomorrow despite it being a statutory holiday
 
 ## 156
 
-*2018-03-04* · https://www.patreon.com/serprex/posts/156-17361417
+_2018-03-04_ · https://www.patreon.com/serprex/posts/156-17361417
 
 So [equality was broken](https://github.com/serprex/luwa/commit/57590106f92559898935993003303867eec4f490). First I thought it was hashing different strings differently because maybe I wasn't properly zero padding. Then I thought the equality was broken. Finally I found that switch needed to fill in the gaps. Essentially the issue is the switch table will have 1, 2, 5 & then \#scopes is 2 so it compiles but we ignore the 5
 
@@ -1348,7 +1348,7 @@ If I was less stubborn I'd just make parsing the bootstrap happen as a separate 
 
 ## 161
 
-*2018-03-13* · https://www.patreon.com/serprex/posts/161-17524824
+_2018-03-13_ · https://www.patreon.com/serprex/posts/161-17524824
 
 So lazily generating a graph which represents in spirit every possible lua ast doesn't work out so well. Did post a [draft](https://github.com/serprex/luwa/blob/master/rt/astgen2.lua) after pivoting on AST gen & having to dig into vim undo more than I like. Massive slow downs from generating AST nodes, since we're generating the AST for every potential branch, while also allocating lots for the slice of the graph that's being considered
 
@@ -1360,7 +1360,7 @@ See how it goes
 
 ## \`\`-\`\`\`
 
-*2018-03-23* · https://www.patreon.com/serprex/posts/17724710
+_2018-03-23_ · https://www.patreon.com/serprex/posts/17724710
 
 Realized my idea would be labelled 'Deterministic Infinite Automata'
 
@@ -1378,7 +1378,7 @@ Need to consider how one might pivot without reparsing prefix/suffix/call portio
 
 ## 1d0
 
-*2018-04-09* · https://www.patreon.com/serprex/posts/1d0-18064139
+_2018-04-09_ · https://www.patreon.com/serprex/posts/1d0-18064139
 
 So LR really looked like what I was thinking of. Building up what might be a function call or a variable, & only attaching it at the end. Which would mean the children can exist before the parents, so the immutable inversion would follow the natural hierarchy
 
@@ -1396,11 +1396,11 @@ So figuring that was settled I settled in on updating [bcgen](https://github.com
 
 I was somewhat interested in how my astgen would perform if I updated it to meet LPeg's greedy ways, but didn't. Build now takes 10s on my system
 
-Time's been additionally taken up learning Latin, reading the bible, finished Psalms, 88 was my favorite, & learning bass. My left index finger has a pain now, might be from gripping neck too tightly while also trying to teach it to reach. Finished my personal project to reach soundcloud's 3 hour limit with *[Entropy](https://soundcloud.com/serprex/entropy)*
+Time's been additionally taken up learning Latin, reading the bible, finished Psalms, 88 was my favorite, & learning bass. My left index finger has a pain now, might be from gripping neck too tightly while also trying to teach it to reach. Finished my personal project to reach soundcloud's 3 hour limit with _[Entropy](https://soundcloud.com/serprex/entropy)_
 
 ## 1d4
 
-*2018-04-13* · https://www.patreon.com/serprex/posts/1d4-18149720
+_2018-04-13_ · https://www.patreon.com/serprex/posts/1d4-18149720
 
 So LuLPeg outputs
 
@@ -1414,7 +1414,7 @@ Or LPEG in WASM
 
 ## 1e5
 
-*2018-04-30* · https://www.patreon.com/serprex/posts/1e5-18490937
+_2018-04-30_ · https://www.patreon.com/serprex/posts/1e5-18490937
 
 So my off hours time has become pretty invested in [openEtG](https://github.com/serprex/openEtG/commits/master?before=45e3a8e474fce54882c8a299a9244861788d6e53+35). Reviving communities is work
 
@@ -1422,7 +1422,7 @@ Spent this evening looking at what it takes to have LuLPeg print out codegen. Le
 
 ## 1f2
 
-*2018-05-12* · https://www.patreon.com/serprex/posts/1f2-18761427
+_2018-05-12_ · https://www.patreon.com/serprex/posts/1f2-18761427
 
 [Dropped LuLPeg](https://github.com/serprex/luwa/commit/6d8b7f6fcdbee536ee5310570c599288ddf61a0c). Spent 4 hours debugging past midnight because at the top of o's closure definition I had 'local res = {}' causing the parsing to pretty much be working except that there were somehow a bunch of nils in the result
 
@@ -1432,13 +1432,13 @@ In actuality this new parser comes off as really simple computationally. Temptin
 
 ## 207
 
-*2018-06-02* · https://www.patreon.com/serprex/posts/207-19190383
+_2018-06-02_ · https://www.patreon.com/serprex/posts/207-19190383
 
 Started back on specifying opcodes with microcode. WASM isn't a suitable IR: it doesn't abstract the object model, the heap constraints of the GC. Most complicated instruction sketched so far is LoadFunc, need to dig into the metatable opcodes, & ofc that smorgasbord that's call/append/return ops
 
 ## 3 tracks in 2 minutes
 
-*2018-08-18* · https://www.patreon.com/serprex/posts/3-tracks-in-2-20838420
+_2018-08-18_ · https://www.patreon.com/serprex/posts/3-tracks-in-2-20838420
 
 Feel like a snail protruding its eyes out, breaking out of that shell I'd been hiding in programming all day, like this space I consume can be explored now. The unobserved life is not worth living? No, the unobserved life is living
 
@@ -1446,7 +1446,7 @@ Attachment: [3track.ogg](20838420.ogg)
 
 ## 5ffc3678e8fd9cf8b4570120cee7c212b0848c0e
 
-*2018-09-25* · https://www.patreon.com/serprex/posts/5ffc3678e8fd9cf8-21624035
+_2018-09-25_ · https://www.patreon.com/serprex/posts/5ffc3678e8fd9cf8-21624035
 
 Been awhile since reviewing commits, been awhile since really working on things, doing the former should help with the latter, oetg dev is winding down since it seems there isn't tangible interest in polishing the UI, so maybe this winter seeping in will bring me to program Luwa rather than play Starcraft. Very low energy day at work today, slept for an hour & a half, weird half dreams of half dreams
 
@@ -1486,7 +1486,7 @@ Ideally the layout spec wouldn't be [duplicated](https://github.com/serprex/luwa
 
 ## caee4099511b135b40129ee949c518aa977d2666
 
-*2018-12-03* · https://www.patreon.com/serprex/posts/caee4099511b135b-23083679
+_2018-12-03_ · https://www.patreon.com/serprex/posts/caee4099511b135b-23083679
 
 Making a post because I'd like to devlog my latest befunge jit, but first I'll review the sluggish past couple months. Took awhile to figure out how to post, seems Patreon's changing things again
 
@@ -1502,4 +1502,4 @@ Making a post because I'd like to devlog my latest befunge jit, but first I'll r
 
 Part of that has to do with me realizing that I need to reorient myself to not tie personal worth to side projects. I shouldn't feel like succeeding in a side project validates my value. I also got to focussing on leetcode.com in the latter part of November, practicing the awfully named pattern called dynamic programming
 
-Then a couple days ago I saw *[Toy language JIT using Cranelift](https://www.reddit.com/r/rust/comments/a1aa8i/toy_language_jit_using_cranelift/)*, so I'm throwing together a Befunge JIT '[barfs](https://github.com/serprex/Befunge/tree/master/barfs)' using Cranelift now. Fun to get back to my roots. Had to dig around for awhile to find an [outline of Cranelift's instructions](https://github.com/CraneStation/cranelift/blob/077f0e4794ea115341fce052713a6fc61ed7a474/lib/codegen/meta-python/base/instructions.py)
+Then a couple days ago I saw _[Toy language JIT using Cranelift](https://www.reddit.com/r/rust/comments/a1aa8i/toy_language_jit_using_cranelift/)_, so I'm throwing together a Befunge JIT '[barfs](https://github.com/serprex/Befunge/tree/master/barfs)' using Cranelift now. Fun to get back to my roots. Had to dig around for awhile to find an [outline of Cranelift's instructions](https://github.com/CraneStation/cranelift/blob/077f0e4794ea115341fce052713a6fc61ed7a474/lib/codegen/meta-python/base/instructions.py)

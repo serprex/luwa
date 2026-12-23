@@ -7,7 +7,9 @@
     "type": "git",
     "url": "https://github.com/serprex/luwa"
   },
-  "scripts": { "test": "./scripts/test.js" },
+  "scripts": {
+    "test": "./scripts/test.js"
+  },
   "type": "module",
   "main": "./rt.js",
   "bin": "./main.js",
