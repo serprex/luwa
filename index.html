@@ -1,9 +1,15 @@
 <!doctype html>
-<meta charset="utf-8">
+<meta charset="utf-8" />
 <title>Luwa</title>
 <input type="button" id="btnGo" value="Run" />
 <div>
-<textarea id="taBoard" cols="80" rows="24" style="display:inline-block;vertical-align:top;white-space:pre" spellcheck=false>
+  <textarea
+    id="taBoard"
+    cols="80"
+    rows="24"
+    style="display: inline-block; vertical-align: top; white-space: pre"
+    spellcheck="false"
+  >
 -- Only the last value returned is shown. print & io.write don't work yet
 local function fib(n)
   if n < 2 then return n end
@@ -12,8 +18,11 @@ end
 local t = {}
 for i = 1, 10 do t[#t+1] = fib(i) end
 return t[#t]
-</textarea>
-<pre id="prOut" style="display:inline-block;background-color:#eee">ui.js didn't load. Browsers only load modules over http,
-so serve this folder, e.g. python3 -m http.server</pre>
+</textarea
+  >
+  <pre id="prOut" style="display: inline-block; background-color: #eee">
+ui.js didn't load. Browsers only load modules over http,
+so serve this folder, e.g. python3 -m http.server</pre
+  >
 </div>
 <script type="module" src="ui.js"></script>
