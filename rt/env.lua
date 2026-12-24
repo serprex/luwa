@@ -166,8 +166,11 @@ local initPrelude = func(R.tbl, function(f)
 		GS.smatch, GF._smatch,
 		GS.sfind, GF._sfind,
 		GS.gmstep, GF._gmstep,
-		GS.fmt, GF._fmt,
-		GS.gsput, GF._gsput)
+		GS.gsput, GF._gsput,
+		GS.tostr, GF._tostr,
+		GS.sort, GF._sort,
+		GS.tremove, GF._tremove,
+		GS.dump, GF._dump)
 
 	addmod(GS.coroutine,
 		GS.create, GF.coro_create,
@@ -200,7 +203,8 @@ local initPrelude = func(R.tbl, function(f)
 	addmod(GS.string,
 		GS.byte, GF.string_byte,
 		GS.char, GF.string_char,
-		GS.sub, GF.string_sub)
+		GS.sub, GF.string_sub,
+		GS.format, GF.string_format)
 	addmod(GS.table,
 		GS.unpack, GF.table_unpack,
 		GS.insert, GF.table_insert)

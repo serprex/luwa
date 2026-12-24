@@ -509,19 +509,16 @@ local hexid <const> = function(v)
 	return '0x' .. string_char(table_unpack(out, 1, 8))
 end
 
+-- a string for a string, number or boolean, else nil
+local tostr <const> = _luwa.tostr
 local _tostring <const> = function(v)
-	local ty = _type(v)
-	if ty == 'string' then
-		return v
-	elseif ty == 'number' then
-		return v .. ''
+	local r = tostr(v)
+	if r then
+		return r
 	elseif v == nil then
 		return 'nil'
-	elseif v == true then
-		return 'true'
-	elseif v == false then
-		return 'false'
 	else
+		local ty = _type(v)
 		local mt = debug_getmetatable(v)
 		local __tostring = mt and _rawget(mt, '__tostring')
 		if __tostring then
@@ -542,10 +539,15 @@ local _tostring <const> = function(v)
 	end
 end
 function tostring(v)
+	local r = tostr(v)
+	if r then
+		return r
+	end
 	if v == nil and argsof(1) == 0 then
 		_error("bad argument #1 to 'tostring' (value expected)")
 	end
-	return _tostring(v)
+	local s = _tostring(v)
+	return s
 end
 
 local digits <const> = {}
@@ -577,36 +579,35 @@ local numbounds <const> = function(s)
 	end
 	return i, j, neg
 end
+local tonumbase <const> = function(num, base)
+	base = _assert(tointeger(base), "bad argument #2 to 'tonumber' (number expected, got string)")
+	_assert(_type(num) == 'string', "bad argument #1 to 'tonumber' (string expected, got number)")
+	_assert(base > 1 and base < 37, "bad argument #2 to 'tonumber' (base out of range)")
+	local i, j, neg = numbounds(num)
+	if i > j then
+		return nil
+	end
+	-- integers wrap on overflow, like Lua
+	local ret = 0
+	for k = i, j do
+		local ch = digits[string_byte(num, k)]
+		if not ch or ch >= base then
+			return nil
+		end
+		ret = ret * base + ch
+	end
+	return neg and -ret or ret
+end
 function tonumber(num, base)
 	if base == nil then
+		local r = tonum(num)
 		if num == nil and argsof(1) == 0 then
 			_error("bad argument #1 to 'tonumber' (value expected)")
 		end
-		if _type(num) == 'number' then
-			return num
-		elseif _type(num) ~= 'string' then
-			return nil
-		end
-		return tonum(num)
-	else
-		base = _assert(tointeger(base), "bad argument #2 to 'tonumber' (number expected, got string)")
-		_assert(_type(num) == 'string', "bad argument #1 to 'tonumber' (string expected, got number)")
-		_assert(base > 1 and base < 37, "bad argument #2 to 'tonumber' (base out of range)")
-		local i, j, neg = numbounds(num)
-		if i > j then
-			return nil
-		end
-		-- integers wrap on overflow, like Lua
-		local ret = 0
-		for k = i, j do
-			local ch = digits[string_byte(num, k)]
-			if not ch or ch >= base then
-				return nil
-			end
-			ret = ret * base + ch
-		end
-		return neg and -ret or ret
+		return r
 	end
+	local r = tonumbase(num, base)
+	return r
 end
 _tonumber = tonumber
 
@@ -896,10 +897,12 @@ local MAXSTR <const> = 0x3fffffe0
 
 -- byte loops are wasm builtins (rt/stdstr.lua)
 local strmap <const>, strrep <const> = _luwa.strmap, _luwa.strrep
-function string.rep(s, n, sep)
-	s = checkstr(s, 1, 'rep')
-	n = checkint(n, 2, 'rep')
-	sep = sep == nil and '' or checkstr(sep, 3, 'rep')
+-- string.rep for args strrep gives nil for
+local repslow <const> = function(s, n, sep)
+	local argc = argsof(2)
+	s = checkstr(s, 1, 'rep', argc)
+	n = checkint(n, 2, 'rep', argc)
+	sep = sep == nil and '' or checkstr(sep, 3, 'rep', argc)
 	if n <= 0 then
 		return ''
 	end
@@ -911,25 +914,39 @@ function string.rep(s, n, sep)
 	end
 	return strrep(s, n, sep)
 end
+function string.rep(s, n, sep)
+	local r = strrep(s, n, sep)
+	if r then
+		return r
+	end
+	local v = repslow(s, n, sep)
+	return v
+end
 string_rep = string.rep
 function string.upper(s)
-	if _type(s) ~= 'string' then
-		s = checkstr(s, 1, 'upper')
+	local r = strmap(s, 0)
+	if r then
+		return r
 	end
-	return strmap(s, 0)
+	local v = strmap(checkstr(s, 1, 'upper'), 0)
+	return v
 end
 string_upper = string.upper
 function string.lower(s)
-	if _type(s) ~= 'string' then
-		s = checkstr(s, 1, 'lower')
+	local r = strmap(s, 1)
+	if r then
+		return r
 	end
-	return strmap(s, 1)
+	local v = strmap(checkstr(s, 1, 'lower'), 1)
+	return v
 end
 function string.reverse(s)
-	if _type(s) ~= 'string' then
-		s = checkstr(s, 1, 'reverse')
+	local r = strmap(s, 2)
+	if r then
+		return r
 	end
-	return strmap(s, 2)
+	local v = strmap(checkstr(s, 1, 'reverse'), 2)
+	return v
 end
 
 -- Lua patterns. The matcher is in wasm (rt/stdstr.lua), a port of lstrlib.c's.
@@ -1701,13 +1718,8 @@ local FL_X <const> = FMINUS | FALT | FZERO
 local FL_F <const> = FMINUS | FPLUS | FALT | FZERO | FSPACE
 
 local host <const> = _luwa.host
-local wfmt <const> = _luwa.fmt
-function string.format(...)
-	-- the usual formats in wasm, the rest here
-	local r = wfmt(...)
-	if r then
-		return r
-	end
+-- string.format is wasm, which leaves what it doesn't do to argerror, which calls this
+local fmtslow <const> = function(...)
 	local argc = _select('#', ...)
 	local fmt = ...
 	fmt = checkstr(fmt, 1, 'format', argc)
@@ -2086,15 +2098,17 @@ local lenint <const> = function(t)
 	end
 	return n
 end
-function table.concat(t, sep, i, j)
-	checktab(t, 1, 'concat', nil, true, false, true)
+-- table.concat for what tconcat gives nil for
+local concatslow <const> = function(t, sep, i, j)
+	local argc = argsof(2)
+	checktab(t, 1, 'concat', argc, true, false, true)
 	local len = lenint(t)
-	sep = sep == nil and '' or checkstr(sep, 2, 'concat')
-	i = i == nil and 1 or checkint(i, 3, 'concat')
+	sep = sep == nil and '' or checkstr(sep, 2, 'concat', argc)
+	i = i == nil and 1 or checkint(i, 3, 'concat', argc)
 	if j == nil then
 		j = len
 	else
-		j = checkint(j, 4, 'concat')
+		j = checkint(j, 4, 'concat', argc)
 	end
 	if i > j then
 		return ''
@@ -2109,6 +2123,14 @@ function table.concat(t, sep, i, j)
 		_error('not enough memory')
 	end
 	_error("invalid value (" .. _type(_rawget(t, bad)) .. ") at index " .. bad .. " in table for 'concat'")
+end
+function table.concat(t, sep, i, j)
+	local r = tconcat(t, sep, i, j)
+	if r then
+		return r
+	end
+	local v = concatslow(t, sep, i, j)
+	return v
 end
 table_concat = table.concat
 
@@ -2130,8 +2152,7 @@ function table.create(narr, nrec)
 	end
 	return tblnew(narr, nrec)
 end
--- table.insert is wasm, which leaves anything but an append to a table without __len & __newindex to argerror,
--- which calls this
+-- table.insert is wasm, which leaves a table with a metatable & bad args to argerror, which calls this
 local tinsert <const> = function(list, ...)
 	local n = _select('#', ...)
 	checktab(list, 1, 'insert', n + 1, true, true, true)
@@ -2153,8 +2174,11 @@ local tinsert <const> = function(list, ...)
 		_error("wrong number of arguments to 'insert'")
 	end
 end
-function table.remove(list, pos)
-	checktab(list, 1, 'remove', nil, true, true, true)
+-- true & the value when it could, else false
+local tremove <const> = _luwa.tremove
+local removeslow <const> = function(list, pos)
+	local argc = argsof(2)
+	checktab(list, 1, 'remove', argc, true, true, true)
 	local size = lenint(list)
 	if pos == nil then
 		pos = size
@@ -2172,6 +2196,14 @@ function table.remove(list, pos)
 	end
 	list[pos] = nil
 	return ret
+end
+function table.remove(list, pos)
+	local ok, v = tremove(list, pos)
+	if ok then
+		return v
+	end
+	local r = removeslow(list, pos)
+	return r
 end
 function table.move(a1, f, e, t, a2)
 	f = checkint(f, 2, 'move')
@@ -2204,6 +2236,8 @@ function table.move(a1, f, e, t, a2)
 	return a2
 end
 
+-- true when it sorted list, all ints, all floats or all strings, with <
+local wsort <const> = _luwa.sort
 -- table.sort, ltablib.c's quicksort: median of 3 pivots, a random pivot after a bad split
 local lessthan <const> = function(a, b)
 	return a < b
@@ -2297,6 +2331,9 @@ function table.sort(list, comp)
 			argerr(1, 'sort', 'array too big')
 		end
 		if comp == nil then
+			if wsort(list, n) then
+				return
+			end
 			comp = lessthan
 		elseif _type(comp) ~= 'function' then
 			argerr(2, 'sort', 'function expected, got ' .. argtype(comp, 2, 2))
@@ -3711,6 +3748,7 @@ end
 -- b integer in 0..255. ? after a letter lets that arg be nil, * after the last one makes it every arg from there on.
 -- Args past the letters stay as they are
 local math_max <const>, math_min <const>, table_insert <const> = math.max, math.min, table.insert
+local string_format <const> = string.format
 local argspecs <const> = {
 	[_rawget] = 't', [rawset] = 't', [rawlen] = 'T', [_next] = 't', [_select] = 'i',
 	[string_byte] = 'si?i?', [string_sub] = 'si?i?', [table_unpack] = 'ti?i?', [string_char] = 'b*',
@@ -3750,6 +3788,11 @@ end
 function argerror(...)
 	-- the builtin, the frame under this one. Frame 0 is _frame's
 	local fn = _frame(nil, 2)
+	-- not a tail call, so where & argsite see argerror under it
+	if fn == string_format then
+		local r = fmtslow(...)
+		return r
+	end
 	local n = _select('#', ...)
 	-- assert(v, ...) of a false v
 	if fn == _assert and n > 0 then
@@ -4238,97 +4281,39 @@ local dumphead <const> = string_pack('c4BBc6BiBI4BjBn', '\27Lua', 0x55, 0, '\x19
 	4, -0x5678, 4, 0x12345678, 8, -0x5678, 8, -370.5)
 -- Prelude functions the compiler puts in consts, written as tags 10, 11 & 12
 local dumphelpers <const> = { tbcpush, tbcclose, vargunpack }
-local varint <const> = function(n)
-	local b = {}
-	while n >= 128 do
-		b[#b+1] = (n & 127) | 128
-		n = n >> 7
-	end
-	b[#b+1] = n
-	return string_char(table_unpack(b))
-end
 -- Tags: 0 nil, 1 false, 2 true, 3 integer >= 0 as a varint, 9 negative integer, 4 float, 5 string,
 -- 6 ref, 7 table, 8 function. A table is a count n, values 1..n, then its other key, value pairs
 -- ended by a nil key. A function is localc, paramc, whether it takes ..., its bytecode,
 -- const count, consts & info table
-local function dumpval(st, v)
-	local out = st.out
-	if v == nil then
-		out[#out+1] = '\0'
-	elseif v == false then
-		out[#out+1] = '\1'
-	elseif v == true then
-		out[#out+1] = '\2'
-	elseif math_type(v) == 'integer' then
-		out[#out+1] = v >= 0 and '\3' .. varint(v) or string_pack('<Bj', 9, v)
-	elseif math_type(v) == 'float' then
-		out[#out+1] = string_pack('<Bn', 4, v)
-	else
-		local id = st.seen[v]
-		if id then
-			out[#out+1] = '\6' .. varint(id)
-			return
-		end
-		for k = 1, 3 do
-			if v == dumphelpers[k] then
-				out[#out+1] = string_char(9 + k)
-				return
-			end
-		end
-		local ty = _type(v)
-		st.n = st.n + 1
-		st.seen[v] = st.n
-		if ty == 'string' then
-			out[#out+1] = '\5' .. varint(#v) .. v
-		elseif ty == 'table' then
-			local n = 0
-			while _rawget(v, n + 1) ~= nil do
-				n = n + 1
-			end
-			out[#out+1] = '\7' .. varint(n)
-			for i = 1, n do
-				dumpval(st, _rawget(v, i))
-			end
-			for k, x in _next, v do
-				if not (math_type(k) == 'integer' and k >= 1 and k <= n) then
-					dumpval(st, k)
-					dumpval(st, x)
-				end
-			end
-			out[#out+1] = '\0'
-		elseif ty == 'function' then
-			local bc, nk, localc, paramc, vararg = fn_get(v, 0)
-			out[#out+1] = '\8' .. varint(localc) .. varint(paramc) .. (vararg and '\1' or '\0')
-			dumpval(st, bc)
-			out[#out+1] = varint(nk)
-			for i = 1, nk do
-				dumpval(st, fn_get(v, i))
-			end
-			local info = fn_info(v)
-			if st.strip and info then
-				-- like C Lua's stripped functions: no source, lines or names
-				local ups = {}
-				for i = 1, info.nups do
-					ups[i] = '(no name)'
-				end
-				-- the locals' slots in the order they're declared, which debug.getlocal numbers them by
-				local regs = {}
-				local lvs = info.locvars
-				for i = 1, #lvs do
-					local lv = lvs[i]
-					if not lv[2] and lv[3] >= 0 then
-						regs[#regs+1] = lv[3]
-					end
-				end
-				info = { stripped = true, source = '=?', short_src = '?', what = info.what, linedefined = info.linedefined,
-					lastlinedefined = info.lastlinedefined, lines = {}, names = {}, nparams = info.nparams,
-					isvararg = info.isvararg, nups = info.nups, upnames = ups, locvars = {}, regs = regs }
-			end
-			dumpval(st, info)
-		else
-			_error('unable to dump given function')
+local wdump <const> = _luwa.dump
+-- Info tables for a stripped dump of f & the functions in it, by function
+local function stripinfos(infos, f)
+	local info = fn_info(f)
+	-- like C Lua's stripped functions: no source, lines or names
+	local ups = {}
+	for i = 1, info.nups do
+		ups[i] = '(no name)'
+	end
+	-- the locals' slots in the order they're declared, which debug.getlocal numbers them by
+	local regs = {}
+	local lvs = info.locvars
+	for i = 1, #lvs do
+		local lv = lvs[i]
+		if not lv[2] and lv[3] >= 0 then
+			regs[#regs+1] = lv[3]
 		end
 	end
+	infos[f] = { stripped = true, source = '=?', short_src = '?', what = info.what, linedefined = info.linedefined,
+		lastlinedefined = info.lastlinedefined, lines = {}, names = {}, nparams = info.nparams,
+		isvararg = info.isvararg, nups = info.nups, upnames = ups, locvars = {}, regs = regs }
+	local _, nk = fn_get(f, 0)
+	for i = 1, nk do
+		local v = fn_get(f, i)
+		if _type(v) == 'function' and _type(fn_info(v)) == 'table' and not infos[v] then
+			stripinfos(infos, v)
+		end
+	end
+	return infos
 end
 function string.dump(f, strip)
 	if _type(f) ~= 'function' then
@@ -4337,10 +4322,11 @@ function string.dump(f, strip)
 	if _type(fn_info(f)) ~= 'table' then
 		_error('unable to dump given function')
 	end
-	local _, _, _, _, _, nfree = fn_get(f, 0)
-	local st = { out = { dumphead, varint(nfree) }, seen = {}, n = 0, strip = strip }
-	dumpval(st, f)
-	return table_concat(st.out)
+	local r = wdump(f, dumphead, dumphelpers, strip and stripinfos({}, f) or nil)
+	if not r then
+		_error('unable to dump given function')
+	end
+	return r
 end
 
 -- Raised when a binary chunk ends early

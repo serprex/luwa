@@ -1562,6 +1562,13 @@ callmop('GetMeta', frame.getmeta)
 callmop('TblNext', _table.tblnextk)
 defEmit('NextVal', function(f) f:loadg(_table.nextv) end)
 callmop('ToString', _string.numtostr)
+callmop('StrNum', require('_lex').strnumv)
+callmop('StrMap', require('stdstr').strmapw)
+callmop('StrRep', require('stdstr').strrepw)
+callmop('TblConcat', require('stdstr').concatall)
+callmop('TblRemove', _table.tblremove)
+defEmit('Removed', function(f) f:loadg(_table.removed) end)
+callmop('TblInsert', _table.tblinsert)
 callmop('MakeClosure', frame.makeclosure)
 callmop('VargPushN', frame.loadvarg)
 callmop('AppendN', frame.appendn)
@@ -2028,8 +2035,12 @@ defMop('Syscall', function(mop, ctx)
 			_smatch = stdstr.smatch,
 			_sfind = stdstr.sfind,
 			_gmstep = stdstr.gmstep,
-			_fmt = stdstr.fmt,
+			string_format = { err = stdstr.fmt },
 			_gsput = stdstr.gsput,
+			_tostr = std.tostr,
+			_sort = std.sort,
+			_tremove = std.tremove,
+			_dump = stdstr.dump,
 			_fn_get = std.fn_get,
 			_gcsync = std.gcsync,
 			_gc = std.gc,

@@ -82,6 +82,10 @@ return {
 	'_smatch',
 	'_sfind',
 	'_gmstep',
-	'_fmt',
+	'string_format',
 	'_gsput',
+	'_tostr',
+	'_sort',
+	'_tremove',
+	'_dump',
 }

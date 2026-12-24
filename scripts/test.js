@@ -763,6 +763,51 @@ const cases = [
     "local t = {3, 1, 2} table.sort(t) return t[1] * 100 + t[2] * 10 + t[3]",
     123,
   ],
+  [
+    "local t = {'b', 'a', 'c', 'ab'} table.sort(t) return table.concat(t, ' ')",
+    "a ab b c",
+  ],
+  [
+    "local t = {2.5, -1.5, 0.5} table.sort(t) return table.concat(t, ' ')",
+    "-1.5 0.5 2.5",
+  ],
+  [
+    "local t = {2, 1.5, 1} table.sort(t) return table.concat(t, ' ')",
+    "1 1.5 2",
+  ],
+  // the floats stay unboxed in the table, they have to move with their slots
+  [
+    "local t = {} for i = 1, 6 do t[i] = i * 0.5 end table.remove(t, 2) table.insert(t, 1, 9.5) table.insert(t, 3, 'x') return table.concat(t, ' ')",
+    "9.5 0.5 x 1.5 2.0 2.5 3.0",
+  ],
+  [
+    "local t = {1, 2, 3, 4} local v = table.remove(t, 1) return v * 1000 + t[1] * 100 + t[3] * 10 + #t",
+    1243,
+  ],
+  ["local t = {} table.insert(t, 1, 5) return t[1] + #t", 6],
+  ["return table.remove({}) == nil", true],
+  [
+    "return (select(2, pcall(table.insert, {1}, 5, 1)))",
+    "bad argument #2 to 'table.insert' (position out of bounds)",
+  ],
+  [
+    "return (select(2, pcall(string.rep)))",
+    "bad argument #1 to 'string.rep' (string expected, got no value)",
+  ],
+  ["return ('%s %s %s %s'):format(nil, true, false, 1.5)", "nil true false 1.5"],
+  [
+    "return ('%s'):format(setmetatable({}, {__tostring = function() return 'obj' end}))",
+    "obj",
+  ],
+  // the set is matched with what's remembered of it, then as another set at the same place
+  [
+    "local r = '' for _, p in ipairs{'[ab]+', '[^a]+', '[ab]+'} do r = r .. ('xabc'):match(p) .. ',' end return r",
+    "ab,x,ab,",
+  ],
+  [
+    "local f = load(string.dump(function(a) local t = {'k', 'k', -3, 2.5, [9] = true} return t[1] .. t[2] .. t[3] .. t[4] .. a end)) return f(7)",
+    "kk-32.57",
+  ],
   // io, os, require
   ["return io.type(io.stdout)", "file"],
   ["return io.type(42) == nil", true],

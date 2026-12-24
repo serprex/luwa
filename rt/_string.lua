@@ -262,6 +262,27 @@ local strof = M.func(V, M.refnull(str), function(f, x)
 	end)
 end)
 
+-- What tostring gives for a string, number, nil, true or false, else null
+local strofany = M.func(V, M.refnull(str), function(f, x)
+	f:load(x)
+	f:refisnull()
+	f:iff(function()
+		f:loadg(GS['nil'])
+		f:ret()
+	end)
+	for _, c in ipairs{ { alloc.ltrue, 'true' }, { alloc.lfalse, 'false' } } do
+		f:load(x)
+		c[1](f)
+		f:refeq()
+		f:iff(function()
+			f:loadg(GS[c[2]])
+			f:ret()
+		end)
+	end
+	f:load(x)
+	f:call(strof)
+end)
+
 -- The 256 one byte strings, made & interned at start (see env's genesis).
 -- string.sub returns these, so comparing one to a constant is a ref compare
 local onebyte = M.global(M.refnull(alloc.vals), true)
@@ -322,6 +343,7 @@ return {
 	numtostr = numtostr,
 	strjoin = strjoin,
 	strof = strof,
+	strofany = strofany,
 	onebyte = onebyte,
 	substr = substr,
 }
