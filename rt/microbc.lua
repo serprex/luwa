@@ -750,6 +750,48 @@ mkMop('GsDone', {
 	arg = {'str', 'i32', 'str', 'i32', 'i32'},
 	out = 'obj',
 })
+-- What tonumber gives for a string, nil when it isn't a number
+mkMop('StrNum', {
+	alloc = true,
+	arg = {'str'},
+	out = 'obj',
+})
+-- A string upper cased (0), lower cased (1) or reversed (2)
+mkMop('StrMap', {
+	alloc = true,
+	arg = {'str', 'i32'},
+	out = 'obj',
+})
+-- StrRep(s, n, sep), sep a string or nil. nil when it'd be too big
+mkMop('StrRep', {
+	alloc = true,
+	arg = {'str', 'i32', 'obj'},
+	out = 'obj',
+})
+-- table.concat(t, sep) of a table without a metatable, sep a string or nil. nil when that can't be done
+mkMop('TblConcat', {
+	alloc = true,
+	arg = {'tbl', 'obj'},
+	out = 'obj',
+})
+-- table.remove(t, pos) of a table without a metatable, pos 0 for the last: 1 when it did, Removed is the value then
+mkMop('TblRemove', {
+	alloc = true,
+	stmt = true,
+	arg = {'tbl', 'i32'},
+	out = 'i32',
+})
+mkMop('Removed', {
+	stmt = true,
+	out = 'obj',
+})
+-- table.insert(t, pos, v) of a table without a metatable: 1 when it did
+mkMop('TblInsert', {
+	alloc = true,
+	stmt = true,
+	arg = {'tbl', 'i32', 'obj'},
+	out = 'i32',
+})
 mkMop('GsubCount', {
 	stmt = true,
 	out = 'i32',
@@ -2587,10 +2629,119 @@ builtin('table_unpack', {
 		}, A.bail)
 	end,
 })
--- table.insert(t, v) on a table whose metatable, if any, has no __len & no __newindex: t[#t + 1] = v
-builtin('table_insert', {
+-- _luwa.tostr(v) of a string or number
+builtin('_tostr', {
+	res = '*',
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.str, function(b, s) A.ret(b, { s }) end},
+			{types.int, function(b, n) A.ret(b, { b:ToString(n) }) end},
+			{types.float, function(b, n) A.ret(b, { b:ToString(n) }) end},
+		}, A.bail)
+	end,
+})
+-- _luwa.tonum(v) of a string or number
+builtin('_tonum', {
+	res = '*',
+	inline = { 1 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.str, function(b, s) A.ret(b, { b:StrNum(s) }) end},
+			{types.int, function(b, n) A.ret(b, { n }) end},
+			{types.float, function(b, n) A.ret(b, { n }) end},
+		}, A.bail)
+	end,
+})
+-- _luwa.strmap(s, op)
+builtin('_strmap', {
+	res = '*',
 	inline = { 2 },
 	body = function(b, A)
+		b:Typeck({A.arg(0), A.arg(1)}, {
+			{types.str, types.int, function(b, s, op) A.ret(b, { b:StrMap(s, LoadInt31(op)) }) end},
+		}, A.bail)
+	end,
+})
+-- _luwa.strrep(s, n, sep) with sep nil or a string & n fitting an i31
+builtin('_strrep', {
+	res = '*',
+	inline = { 3 },
+	body = function(b, A)
+		b:Typeck({A.arg(0), A.arg(1)}, {
+			{types.str, types.int, function(b, s, n)
+				-- an int struct reads as -2^31 & bails
+				local x = LoadInt31(n)
+				b:If(Lt(Int(-0x80000000), x), function(b)
+					local function rep(b, sep) A.ret(b, { b:StrRep(s, x, sep) }) end
+					b:If(IsNull(A.arg(2)), function(b) rep(b, Nil()) end, function(b)
+						b:Typeck({A.arg(2)}, { {types.str, rep} }, A.bail)
+					end)
+				end, A.bail)
+			end},
+		}, A.bail)
+	end,
+})
+-- _luwa.concat(t, sep) with sep nil or a string, when it gives a string
+builtin('_concat', {
+	inline = { 4 },
+	rets = { 1, 2 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.tbl, function(b, t)
+				local function concat(b, sep)
+					local r = b:TblConcat(t, sep)
+					b:If(IsNull(r), A.bail, function(b) A.ret(b, { r }) end)
+				end
+				b:If(Or(Truthy(Meta(t)), Eq(And(IsNull(A.arg(2)), IsNull(A.arg(3))), Int(0))), A.bail, function(b)
+					b:If(IsNull(A.arg(1)), function(b) concat(b, Nil()) end, function(b)
+						b:Typeck({A.arg(1)}, { {types.str, concat} }, A.bail)
+					end)
+				end)
+			end},
+		}, A.bail)
+	end,
+})
+-- _luwa.tremove(t, pos) with pos nil or fitting an i31, when it gives true
+builtin('_tremove', {
+	inline = { 2 },
+	rets = { 2 },
+	body = function(b, A)
+		b:Typeck({A.arg(0)}, {
+			{types.tbl, function(b, t)
+				local function remove(b, pos)
+					b:If(b:TblRemove(t, pos), function(b) A.ret(b, { True(), b:Removed() }) end, A.bail)
+				end
+				b:If(Truthy(Meta(t)), A.bail, function(b)
+					b:If(IsNull(A.arg(1)), function(b) remove(b, Int(0)) end, function(b)
+						b:Typeck({A.arg(1)}, {
+							{types.int, function(b, i)
+								-- an int struct reads as -2^31 & bails
+								local pos = LoadInt31(i)
+								b:If(Lt(Int(0), pos), function(b) remove(b, pos) end, A.bail)
+							end},
+						}, A.bail)
+					end)
+				end)
+			end},
+		}, A.bail)
+	end,
+})
+-- table.insert(t, v) on a table whose metatable, if any, has no __len & no __newindex: t[#t + 1] = v,
+-- & table.insert(t, pos, v) on a table without a metatable, pos fitting an i31
+builtin('table_insert', {
+	inline = { 2, 3 },
+	body = function(b, A)
+		if A.argc == 3 then
+			b:Typeck({A.arg(0), A.arg(1)}, {
+				{types.tbl, types.int, function(b, t, i)
+					b:If(Truthy(Meta(t)), A.bail, function(b)
+						b:If(b:TblInsert(t, LoadInt31(i), A.arg(2)), function(b) A.ret(b, {}) end, A.bail)
+					end)
+				end},
+			}, A.bail)
+			return
+		end
 		b:Typeck({A.arg(0)}, {
 			{types.tbl, function(b, t)
 				local function append(b)

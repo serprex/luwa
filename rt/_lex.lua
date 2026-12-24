@@ -1310,6 +1310,16 @@ local strnum = func(R.str, i32, function(f, s)
 	f:storeg(lxsrc)
 	f:load(r)
 end)
+-- What tonumber gives for string s with no base, nil when it isn't a number
+local strnumv = func(R.str, V, function(f, s)
+	f:load(s)
+	f:call(strnum)
+	f:iff(V, function()
+		f:loadg(lxobj)
+	end, function()
+		f:refnull(M.heap.eq)
+	end)
+end)
 
 -- Start lexing s, for lexnext
 local lexinit = func(R.str, void, function(f, s)
@@ -3048,6 +3058,7 @@ return {
 	lex = lex,
 	init = lexinit,
 	strnum = strnum,
+	strnumv = strnumv,
 	obj = lxobj,
 	next = lexnext,
 	pos = lxpos,
