@@ -53,7 +53,8 @@ local microbc = require 'microbc'
 local JITNARG, JITNRES, JITNCHAIN = alloc.JITNARG, alloc.JITNRES, alloc.JITNCHAIN
 local R, bytes, i32s, functy, vals = alloc.R, alloc.bytes, alloc.i32s, alloc.functy, alloc.vals
 
-local mem = M.memory(1)
+-- The host makes this memory, so a wasm host can have it as a second one & copy with memory.copy. image sets its size
+local mem = M.importmemory('', 'jitmem', 1)
 -- Where things are in memory, filled in by image. The funcs below read it when rt.wasm is compiled
 local L = {}
 -- where the next byte of the module goes

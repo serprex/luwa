@@ -30,6 +30,8 @@ async function rtwathen(ab) {
     pow: Math.pow,
     host: (op, a, b) => ffi.host(op, a, b),
     jitreq: (fn) => ffi.jit && ffi.jit.queue.push(fn),
+    // at least as many pages as rt.wasm asks for, it grows when it needs more
+    jitmem: new WebAssembly.Memory({ initial: 16 }),
   };
   const inst = await WebAssembly.instantiate(ab, { "": host });
   ffi.mod = inst.instance.exports;

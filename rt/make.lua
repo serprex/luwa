@@ -561,7 +561,7 @@ local function importtable(m, f, elety, sz, mxsz)
 end
 local function importmemory(m, f, sz, mxsz)
 	assert(utf8.len(m) and utf8.len(f), "Non utf8 memory import")
-	return { m = m, f = f, ty = 2, sz = sz, mxsz = mxsz }
+	return { m = m, f = f, ty = 2, sz = sz, mxsz = mxsz, ismem = true }
 end
 local function nztrue(x)
 	if not x or x == 0 then
@@ -1970,7 +1970,7 @@ function modmeth:compile()
 		elseif expo.kind == 1 then
 			encode_varuint(bc, self:table(expo.obj))
 		elseif expo.kind == 2 then
-			encode_varuint(bc, self:memory(expo.obj))
+			encode_varuint(bc, self.ids[expo.obj] or self:memory(expo.obj))
 		else
 			encode_varuint(bc, self:global(expo.obj))
 		end

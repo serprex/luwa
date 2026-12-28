@@ -84,7 +84,7 @@ jit.nfuncs = jm.fid + #jit.funcs
 jit.header = jm:header()
 -- rt.wasm joins the pieces into a module at runtime, see jit.lua
 local _jit = require 'jit'
-mod:memory(_jit.mem)
+mod:import(_jit.mem)
 mod:data(M.data(_jit.mem, 0, _jit.image(jit)))
 mod:export('jitmem', _jit.mem)
 export(_jit, 'jitbegin', 'jitbody', 'jitend', 'memroom', 'strtomem', 'memtostr')
